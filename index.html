@@ -113,7 +113,7 @@ th:hover{color:var(--brand)}td.num,th.num{text-align:right}td.num{font-variant-n
   <div class="tw"><table><thead><tr>
     <th data-k="rank">#</th><th data-k="name">Student</th><th data-k="score">Score</th><th data-k="category">Category</th>
     <th class="num" data-k="commits">Commits</th><th class="num" data-k="prs">PRs</th><th class="num" data-k="active_days">Active days</th>
-    <th class="num" data-k="streak">Streak</th><th class="num" data-k="repos_active">Active repos</th><th data-k="languages">Languages</th>
+    <th class="num" data-k="streak">Streak</th><th class="num" data-k="repos_active">Active repos</th><th class="num" data-k="year_total">Last 12 months</th><th data-k="languages">Languages</th>
     <th data-k="days_since_active">Last active</th><th>Daily activity</th></tr></thead><tbody id="tb"></tbody></table></div>
 </section>
 
@@ -148,7 +148,8 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
   <label for="sKey">Gemini API key (for AI insights and chat)</label><input id="sKey" type="password" placeholder="AIza...">
   <small>Free key from aistudio.google.com/apikey</small>
   <label for="sModel">Gemini model</label><input id="sModel" value="gemini-2.5-flash">
-  <label for="sDays">Period (days)</label><select id="sDays"><option>7</option><option>14</option><option selected>30</option><option>60</option><option>90</option></select>
+  <label for="sDays">Period (days)</label><select id="sDays"><option>7</option><option>14</option><option selected>30</option><option>60</option><option>90</option><option value="180">180 (6 months)</option><option value="365">365 (1 year)</option></select>
+  <small>Without a token GitHub only keeps 90 days of public events.</small>
   <small>Saved only in this browser.</small>
   <div class="row"><button class="sec" value="cancel" formnovalidate>Cancel</button><button class="pri" value="ok" id="sSave">Save</button></div>
 </form></dialog>
@@ -221,14 +222,14 @@ async function gh(path, opts = {}){
 async function resolveLogin(u){ if (!/^\d+$/.test(u)) return u; const x = await gh("/user/" + u); return x ? x.login : u; }
 const GQL_FIELDS = `login name avatarUrl url
   repositories(first:30, ownerAffiliations:OWNER, isFork:false, orderBy:{field:PUSHED_AT,direction:DESC}){ totalCount nodes{ name url stargazerCount pushedAt createdAt primaryLanguage{name} } }
-  contributionsCollection(from:$from,to:$to){ totalCommitContributions totalPullRequestContributions totalIssueContributions
-    contributionCalendar{ weeks{ contributionDays{ date contributionCount } } } }`;
+  win: contributionsCollection(from:$from,to:$to){ totalCommitContributions totalPullRequestContributions totalIssueContributions }
+  year: contributionsCollection{ contributionCalendar{ totalContributions weeks{ contributionDays{ date contributionCount } } } }`;
 async function fetchAll(list, days){
   const out = {}, to = new Date(), from = new Date(to - days*864e5);
   if (S.token){
     const logins = [];
     for (const s of list){ const u = await resolveLogin(s.github_username); s._login = u; logins.push(u); }
-    const todo = [...new Set(logins)].filter(u => { const c = cacheGet(`g_${u}_${days}`); if (c !== undefined){ out[u] = c; return false; } return true; });
+    const todo = [...new Set(logins)].filter(u => { const c = cacheGet(`g2_${u}_${days}`); if (c !== undefined){ out[u] = c; return false; } return true; });
     const bad = todo.filter(u => !USER_RE.test(u)); bad.forEach(u => out[u] = {found:false});
     const ok = todo.filter(u => USER_RE.test(u));
     for (let i = 0; i < ok.length; i += 10){
@@ -236,7 +237,7 @@ async function fetchAll(list, days){
       const query = `query($from:DateTime!,$to:DateTime!){ ${batch.map((u,j) => `u${j}: user(login:"${u}"){ ${GQL_FIELDS} }`).join("\n")} }`;
       const r = await gh("/graphql", {method:"POST", body: JSON.stringify({query, variables:{from: from.toISOString(), to: to.toISOString()}})});
       if (!r || (!r.data && r.errors)) throw new Error("GitHub GraphQL: " + (r?.errors?.[0]?.message || "failed"));
-      batch.forEach((u,j) => { const d = r.data["u"+j]; out[u] = d ? {found:true, mode:"gql", user:d} : {found:false}; cacheSet(`g_${u}_${days}`, out[u]); });
+      batch.forEach((u,j) => { const d = r.data["u"+j]; out[u] = d ? {found:true, mode:"gql", user:d} : {found:false}; cacheSet(`g2_${u}_${days}`, out[u]); });
       log(`  fetched ${Math.min(i+10, ok.length)}/${ok.length} profiles (GraphQL)`);
     }
   } else {
@@ -266,16 +267,17 @@ function compute(s, raw, days){
   const keys = []; for (let i = 0; i < days; i++){ const d = new Date(start); d.setDate(start.getDate()+i); keys.push(dayStr(d)); }
   const base = {roll_no:s.roll_no, name:s.name || s.github_username, section:s.section, username:s._login || s.github_username};
   if (!raw || !raw.found) return {...base, found:false, limited:!!raw?.limited, score:0, category:"Not Found", commits:0, prs:0, issues:0,
-    active_days:0, streak:0, repos_active:0, stars:0, languages:[], last_active:null, days_since_active:null, daily:keys.map(()=>0), avatar:"", url:""};
-  const daily = Object.fromEntries(keys.map(k => [k,0])); let commits = 0, prs = 0, issues = 0, langs = {}, stars = 0, reposActive = 0, avatar = "", url = "", hasLang = false, lastAny = null;
+    active_days:0, streak:0, repos_active:0, stars:0, languages:[], last_active:null, days_since_active:null, year_total:null, daily:keys.map(()=>0), avatar:"", url:""};
+  const daily = Object.fromEntries(keys.map(k => [k,0])); let commits = 0, prs = 0, issues = 0, langs = {}, stars = 0, reposActive = 0, avatar = "", url = "", hasLang = false, lastAny = null, yearTotal = null;
   const inWin = k => k in daily;
   if (raw.mode === "gql"){
-    const u = raw.user, c = u.contributionsCollection; avatar = u.avatarUrl; url = u.url;
-    commits = c.totalCommitContributions; prs = c.totalPullRequestContributions; issues = c.totalIssueContributions;
-    c.contributionCalendar.weeks.forEach(w => w.contributionDays.forEach(d => { if (inWin(d.date)) daily[d.date] += d.contributionCount; }));
+    const u = raw.user, c = u.win, cal = u.year.contributionCalendar; avatar = u.avatarUrl; url = u.url;
+    commits = c.totalCommitContributions; prs = c.totalPullRequestContributions; issues = c.totalIssueContributions; yearTotal = cal.totalContributions;
+    cal.weeks.forEach(w => w.contributionDays.forEach(d => { if (d.contributionCount > 0 && (!lastAny || d.date > lastAny)) lastAny = d.date;
+      if (inWin(d.date)) daily[d.date] += d.contributionCount; }));
     hasLang = true;
     u.repositories.nodes.forEach(r => { stars += r.stargazerCount; if (r.primaryLanguage) langs[r.primaryLanguage.name] = (langs[r.primaryLanguage.name]||0)+1;
-      if (r.pushedAt && inWin(utcDay(r.pushedAt)) ) reposActive++; if (r.pushedAt && (!lastAny || r.pushedAt > lastAny)) lastAny = r.pushedAt; });
+      if (r.pushedAt && inWin(utcDay(r.pushedAt))) reposActive++; });
   } else {
     const repos = new Set();
     raw.events.forEach(e => { const k = utcDay(e.created_at); if (!avatar && e.actor){ avatar = e.actor.avatar_url; url = "https://github.com/" + e.actor.login; }
@@ -298,7 +300,7 @@ function compute(s, raw, days){
   score = Math.round(score);
   let cat; if (active === 0){ score = Math.min(score, 10); cat = "Inactive"; } else cat = score >= 70 ? "Star Performer" : score >= 40 ? "Active" : "Needs Push";
   return {...base, found:true, score, category:cat, commits, prs, issues, active_days:active, streak, repos_active:reposActive, stars,
-    languages:L.slice(0,5), last_active:last, days_since_active:dsa, daily:series, avatar, url};
+    languages:L.slice(0,5), last_active:last, days_since_active:dsa, year_total:yearTotal, daily:series, avatar, url};
 }
 function classStats(rows){
   const f = rows.filter(r => r.found), cats = {}, langs = {};
@@ -325,7 +327,7 @@ function ruleInsights(){
     recommendations: recs};
 }
 const brief = r => ({rank:r.rank, name:r.name, roll_no:r.roll_no, section:r.section, username:r.username, score:r.score, category:r.category, commits:r.commits,
-  prs:r.prs, active_days:r.active_days, streak:r.streak, repos_active:r.repos_active, languages:r.languages, last_active:r.last_active, days_since_active:r.days_since_active});
+  prs:r.prs, active_days:r.active_days, streak:r.streak, repos_active:r.repos_active, contributions_last_12_months:r.year_total, languages:r.languages, last_active:r.last_active, days_since_active:r.days_since_active});
 async function gemini(body){
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(S.model)}:generateContent`,
     {method:"POST", headers:{"Content-Type":"application/json","x-goog-api-key":S.key}, body:JSON.stringify(body)});
@@ -360,8 +362,8 @@ function demoRaw(days){
     const repos = Array.from({length: L.length ? 2 + Math.floor(R()*7) : 0}, (_,k) => { const ago = lv && R() < lv+.1 ? Math.floor(R()*days) : days + 5 + Math.floor(R()*200);
       return {name:"repo"+k, url:"#", stargazerCount:Math.floor(lv*R()*6), pushedAt:new Date(today - ago*864e5).toISOString(), primaryLanguage:{name:L[k % L.length]}}; });
     out[u] = {found:true, mode:"gql", user:{login:u, name:n, avatarUrl:"", url:"https://github.com/"+u, repositories:{nodes:repos},
-      contributionsCollection:{totalCommitContributions:commits, totalPullRequestContributions:Math.floor(lv*(2+R()*6)), totalIssueContributions:Math.floor(lv*R()*4),
-        contributionCalendar:{weeks:[{contributionDays:cal}]}}}}; });
+      win:{totalCommitContributions:commits, totalPullRequestContributions:Math.floor(lv*(2+R()*6)), totalIssueContributions:Math.floor(lv*R()*4)},
+      year:{contributionCalendar:{totalContributions:commits + Math.floor(R()*300*lv), weeks:[{contributionDays:cal}]}}}}; });
   list.push({roll_no:"24A91A6199", name:"Typo Username", github_username:"demo-wrong-username", _login:"demo-wrong-username", section:"B"});
   out["demo-wrong-username"] = {found:false};
   return {list, out};
@@ -434,8 +436,8 @@ function table(){ const rows = filtered(); $("cnt").textContent = `${rows.length
     <td><div class="score"><b>${r.score}</b><div class="track"><div class="fill" style="width:${r.score}%"></div></div></div></td>
     <td><span class="badge" style="background:${BG[r.category]}"><i style="background:${CC[r.category]}"></i>${r.limited ? "Not checked" : r.category}</span></td>
     <td class="num">${r.commits}</td><td class="num">${r.prs}</td><td class="num">${r.active_days}</td><td class="num">${r.streak ? r.streak+"d" : "-"}</td>
-    <td class="num">${r.repos_active}</td><td class="langs">${esc(r.languages.slice(0,3).join(", ")) || "-"}</td>
-    <td class="nw">${r.days_since_active == null ? "-" : r.days_since_active == 0 ? "Today" : r.days_since_active == 1 ? "Yesterday" : r.days_since_active + " days ago"}</td>
+    <td class="num">${r.repos_active}</td><td class="num">${r.year_total ?? "-"}</td><td class="langs">${esc(r.languages.slice(0,3).join(", ")) || "-"}</td>
+    <td class="nw">${r.days_since_active == null ? (r.found && !S.token && !S.demo ? "over 90 days" : "-") : r.days_since_active == 0 ? "Today" : r.days_since_active == 1 ? "Yesterday" : r.days_since_active + " days ago"}</td>
     <td>${r.found ? spark(r) : `<span class="hint">${r.limited ? "rate limit - add token" : "username not found"}</span>`}</td></tr>`).join(""); }
 document.querySelectorAll("th[data-k]").forEach(th => th.onclick = () => { const k = th.dataset.k;
   asc = sortK === k ? !asc : ["rank","name","category","days_since_active"].includes(k); sortK = k; table(); });
