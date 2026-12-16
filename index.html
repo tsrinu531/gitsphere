@@ -319,10 +319,11 @@ function ruleInsights(){
   const recs = ["Appreciate the top performers in class to motivate others.","Ask inactive students to push their lab programs to GitHub weekly.",
     "Run a 7-day commit streak challenge and re-run GitSphere to measure the change."];
   if (miss.length) recs.push("Verify the GitHub usernames of: " + miss.map(r => r.username).join(", "));
-  return {source:"Rule-based", summary:`In the last ${S.days} days, ${st.active} of ${st.found} students with valid GitHub accounts were active, making ${st.total_commits} commits and ${st.total_prs} pull requests. The class average score is ${st.avg_score}/100. `
-    + (top.length ? `${top[0].name} leads with a score of ${top[0].score}. ` : "") + (low.length ? `${low.length} students need encouragement` : "Everyone is active")
+  return {source:"Rule-based", summary:`In the last ${S.days} days, ${st.active} of ${st.found} students with valid GitHub accounts were active, making ${st.total_commits} commit${st.total_commits==1?"":"s"} and ${st.total_prs} pull request${st.total_prs==1?"":"s"}. The class average score is ${st.avg_score}/100. `
+    + (top.length ? `${top[0].name} leads with a score of ${top[0].score}. ` : "") + (low.length ? `${low.length} student${low.length==1?" needs":"s need"} encouragement` : "Everyone is active")
     + (miss.length ? `, and ${miss.length} username(s) could not be found.` : "."),
-    appreciations: top.map(r => ({name:r.name, message:`Great work! ${r.commits} commits over ${r.active_days} active days${r.languages.length ? " in " + r.languages.slice(0,2).join(", ") : ""}. Keep it up!`})),
+    appreciations: top.map(r => { const c = r.daily.reduce((x,y) => x+y, 0);
+      return {name:r.name, message:`Great work! ${c} contribution${c==1?"":"s"} over ${r.active_days} active day${r.active_days==1?"":"s"}${r.languages.length ? ", working in " + r.languages.slice(0,2).join(" and ") : ""}. Keep it up!`}; }),
     nudges: low.slice(0,5).map(r => ({name:r.name, message:(r.active_days ? `Only ${r.active_days} active day(s) so far. ` : "No public activity in this period. ") + "Try pushing a small commit every day this week - even practice programs count."})),
     recommendations: recs};
 }
