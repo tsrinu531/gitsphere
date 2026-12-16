@@ -373,7 +373,7 @@ function demoRaw(days){
 async function run(){
   $("bRun").disabled = $("bDemo").disabled = true; $("log").textContent = "";
   try {
-    steps(0,0);
+    steps(0,0); $("demo").hidden = !S.demo;
     let list = S.students.map(s => ({...s})), raw;
     if (S.demo){ const d = demoRaw(S.days); list = d.list; raw = d.out; }
     if (!list.length) throw new Error("No students loaded. Upload students.csv or click Demo data.");
@@ -382,7 +382,7 @@ async function run(){
     if (!S.demo){ log(`[2/5] Fetching GitHub (${S.token ? "token: exact contributions" : "no token: public events, max 60 requests/hour"})`); raw = await fetchAll(list, S.days); }
     else { log("[2/5] Demo data generated (synthetic)"); await sleep(400); }
     steps(2,2);
-    S.rows = list.map(s => compute(s, raw[s._login || s.github_username], S.days)).sort((a,b) => b.score - a.score || b.commits - a.commits);
+    S.rows = list.map(s => compute(s, raw[s._login || s.github_username], S.days)).sort((a,b) => b.score - a.score || (b.year_total ?? -1) - (a.year_total ?? -1) || b.commits - a.commits);
     S.rows.forEach((r,i) => r.rank = i+1); S.stats = classStats(S.rows);
     log(`[3/5] Analyzed: average score ${S.stats.avg_score}, ${S.stats.active}/${S.stats.found} active`); await sleep(250);
     steps(3,3);
@@ -515,7 +515,7 @@ $("dSet").onclose = () => { if ($("dSet").returnValue !== "ok") return;
 /* restore last run */
 const last = store.get("last", null);
 if (last && last.rows){ Object.assign(S, {rows:last.rows, stats:last.stats, insights:last.insights, days:last.days});
-  if (last.demo){ S.demo = true; $("demo").hidden = false; } render(); steps(-1,5); log("Showing last run from " + new Date(last.t).toLocaleString() + ". Press Run agent to refresh."); }
+  if (last.demo){ $("demo").hidden = false; if (!S.students.length) S.demo = true; } render(); steps(-1,5); log("Showing last run from " + new Date(last.t).toLocaleString() + ". Press Run agent to refresh."); }
 }
 </script>
 </body></html>
