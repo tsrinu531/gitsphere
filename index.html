@@ -1,0 +1,519 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GitSphere</title>
+<meta name="claude:search" content="GitSphere is a web dashboard that tracks students' GitHub activity. A faculty member loads a class list, runs an agent that fetches GitHub data, scores and ranks students, and writes appreciation and nudge messages. It has a leaderboard with activity sparklines and a chat assistant that answers questions using tools.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f6fa,#0f1420);--card:light-dark(#fff,#18202e);--ink:light-dark(#191919,#e9edf3);
+--ink2:light-dark(#5f6672,#a2abb8);--line:light-dark(#e3e7ee,#2a3445);--brand:light-dark(#0b3d91,#8db4ff);--soft:light-dark(#eef1f6,#232d3d);
+--accent:#f47230;--blue:light-dark(#257de0,#338ced);--aqua:light-dark(#00a383,#00a888);--yellow:light-dark(#e09a00,#d28e05);--red:light-dark(#e03e3f,#eb6263);--gray:#9aa1ab}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:9px;padding:10px 16px;font-weight:600;min-height:42px}
+.pri{background:var(--accent);color:#fff}.sec{background:var(--soft);color:var(--ink)}
+button:disabled{opacity:.5;cursor:default}:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+input,select,textarea{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--card);font-size:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+.card h2{margin:0 0 10px;font-size:15px;color:var(--brand)}
+main{max-width:1320px;margin:0 auto;padding:20px 16px 40px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+
+<style>
+header{background:linear-gradient(120deg,#0b3d91,#1a56b8);color:#fff;padding:22px 16px}
+header .in{max-width:1320px;margin:0 auto;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+header h1{margin:0;font-size:30px;line-height:1.1}header h1 span{color:#ffb38a}
+header p{margin:4px 0 0;opacity:.88}
+header .acts{margin-left:auto;display:flex;gap:10px;flex-wrap:wrap}
+header .sec{background:rgba(255,255,255,.16);color:#fff}
+</style>
+<header><div class="in"><div><h1>Git<span>Sphere</span></h1>
+<p>Agentic AI that tracks students' GitHub activity, scores it and writes insights.</p></div>
+<div class="acts"><button class="sec" id="bSet">Settings</button><button class="sec" id="bDemo">Demo data</button><button class="pri" id="bRun">Run agent</button></div></div></header>
+
+<style>
+.demo{background:#fff4e5;color:#8a4b00;border-bottom:1px solid #f5d2a8;padding:8px 16px;font-weight:600;text-align:center}
+.setup{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:14px;margin-bottom:16px}
+.roster{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.roster b{font-size:22px;color:var(--brand)}
+.steps{display:flex;gap:6px;flex-wrap:wrap}
+.step{flex:1 1 120px;padding:8px 10px;border-radius:9px;background:var(--soft);font-size:13px;color:var(--ink2);border:1px solid transparent}
+.step b{display:block;font-size:12.5px;color:var(--ink)}
+.step.run{border-color:var(--blue);background:light-dark(#e3effc,#1d3354)}.step.done{background:light-dark(#dcf5ee,#123a32)}
+.step.done b::before{content:"\2713  ";color:var(--aqua)}
+#log{font-size:12.5px;color:var(--ink2);margin:8px 0 0;max-height:72px;overflow:auto;white-space:pre-wrap}
+.hint{font-size:13px;color:var(--ink2);margin:8px 0 0}
+@media(max-width:860px){.setup{grid-template-columns:1fr}}
+</style>
+<div class="demo" id="demo" hidden>DEMO MODE: synthetic data for fictional students (no real GitHub accounts).</div>
+<main>
+<section class="setup">
+  <div class="card"><h2>1. Students</h2>
+    <div class="roster"><b id="nStu">0</b><span>students loaded</span>
+      <label class="sec" style="padding:9px 14px;border-radius:9px;font-weight:600;cursor:pointer;margin-left:auto">Upload students.csv<input type="file" id="fCsv" accept=".csv" hidden></label></div>
+    <p class="hint" id="rosterHint">CSV columns: roll_no, name, github_username, section. The file stays in your browser.</p></div>
+  <div class="card"><h2>2. Agent workflow</h2><div class="steps" id="steps"></div><div id="log"></div></div>
+</section>
+
+<style>
+.kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.kpi .v{font-size:28px;font-weight:700;color:var(--brand);line-height:1.2}.kpi .l{color:var(--ink2);font-size:13px}
+.grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr) minmax(0,1fr);gap:14px;margin-bottom:16px}
+.src{font-size:12px;color:var(--ink2);background:var(--soft);border-radius:20px;padding:2px 9px;margin-left:6px;font-weight:500}
+#summary{margin:0 0 10px}ul.recs{margin:0;padding-left:18px}
+.hbar{display:grid;grid-template-columns:110px minmax(0,1fr) 30px;align-items:center;gap:8px;margin:7px 0;font-size:13px}
+.track{height:12px;background:var(--soft);border-radius:4px;overflow:hidden}.fill{height:100%;border-radius:0 4px 4px 0;background:var(--blue)}
+.hbar .n{text-align:right;font-weight:600;color:var(--ink2)}
+.msgs{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;margin-bottom:16px}
+.msg{display:flex;gap:10px;padding:9px 0;border-top:1px solid var(--line)}.msg:first-child{border-top:0}
+.msg b{display:block}.msg p{margin:0;color:var(--ink2)}
+.ic{flex:0 0 28px;height:28px;border-radius:50%;display:grid;place-items:center;font-weight:700;color:#fff}
+#res{display:none}#res.on{display:block}
+.empty{text-align:center;padding:50px 16px;color:var(--ink2)}
+@media(max-width:1000px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.grid,.msgs{grid-template-columns:1fr}}
+</style>
+<div class="card empty" id="empty">Load your students (or click <b>Demo data</b>), then press <b>Run agent</b>.</div>
+<div id="res">
+<section class="kpis" id="kpis"></section>
+<section class="grid">
+  <div class="card"><h2>AI insights <span class="src" id="src"></span></h2><p id="summary"></p>
+    <h2 style="margin-top:14px">Recommended actions</h2><ul class="recs" id="recs"></ul>
+    <p style="margin:12px 0 0"><button class="sec" id="bAI">Generate with Gemini</button></p></div>
+  <div class="card"><h2>Students by category</h2><div id="cats"></div></div>
+  <div class="card"><h2>Top languages</h2><div id="langs"></div></div>
+</section>
+<section class="msgs">
+  <div class="card"><h2>Appreciation</h2><div id="apps"></div></div>
+  <div class="card"><h2>Friendly nudges</h2><div id="nudges"></div></div>
+</section>
+
+<style>
+.tools{display:flex;gap:10px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
+.tools input{width:240px}.cnt{color:var(--ink2);margin-left:auto}
+.tw{overflow:auto;max-height:720px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:9px 8px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle}
+th{font-size:12px;color:var(--ink2);font-weight:600;cursor:pointer;white-space:nowrap;background:var(--card);position:sticky;top:0;z-index:1}
+th:hover{color:var(--brand)}td.num,th.num{text-align:right}td.num{font-variant-numeric:tabular-nums}
+.who{display:flex;align-items:center;gap:9px}.av{width:32px;height:32px;border-radius:50%;background:var(--soft);display:grid;place-items:center;font-weight:700;color:var(--brand);font-size:12px;overflow:hidden;flex:0 0 32px}
+.av img{width:100%;height:100%}.who small{color:var(--ink2);display:block}.who a{color:var(--blue);text-decoration:none}
+.rank{font-weight:700;color:var(--ink2)}.r1{color:#c88a00}.r3{color:#a45d2a}
+.score{display:flex;align-items:center;gap:7px;min-width:110px}.score .track{flex:1;height:8px}.score .fill{background:var(--brand)}
+.badge{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;padding:3px 9px;border-radius:20px;white-space:nowrap;color:#222}
+.badge i{width:8px;height:8px;border-radius:50%}.nw{white-space:nowrap}.langs{color:var(--ink2);font-size:13px;max-width:150px}
+.tip{position:fixed;pointer-events:none;background:#191919;color:#fff;font-size:12px;padding:5px 8px;border-radius:6px;display:none;z-index:9}
+</style>
+<section class="card" style="margin-bottom:16px"><h2>Leaderboard</h2>
+  <div class="tools"><input id="q" placeholder="Search name, roll no, username">
+    <select id="fsec"><option value="">All sections</option></select>
+    <select id="fcat"><option value="">All categories</option></select>
+    <button class="sec" id="bCsv">Copy as CSV</button><span class="cnt" id="cnt"></span></div>
+  <div class="tw"><table><thead><tr>
+    <th data-k="rank">#</th><th data-k="name">Student</th><th data-k="score">Score</th><th data-k="category">Category</th>
+    <th class="num" data-k="commits">Commits</th><th class="num" data-k="prs">PRs</th><th class="num" data-k="active_days">Active days</th>
+    <th class="num" data-k="streak">Streak</th><th class="num" data-k="repos_active">Active repos</th><th data-k="languages">Languages</th>
+    <th data-k="days_since_active">Last active</th><th>Daily activity</th></tr></thead><tbody id="tb"></tbody></table></div>
+</section>
+
+<style>
+.chat{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:520px}
+#msgs{overflow:auto;padding:4px 2px;display:flex;flex-direction:column;gap:10px}
+.bub{max-width:85%;padding:9px 13px;border-radius:12px;white-space:pre-wrap;line-height:1.45}
+.me{align-self:flex-end;background:var(--blue);color:#fff}.bot{align-self:flex-start;background:var(--soft)}
+.tc{align-self:flex-start;font-size:12px;color:var(--ink2);font-family:ui-monospace,Consolas,monospace}
+.ask{display:flex;gap:8px;margin-top:10px}.ask input{flex:1}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}.chips button{font-size:13px;padding:6px 11px;min-height:34px;font-weight:500}
+</style>
+<section class="card chat"><div><h2>Ask GitSphere <span class="src" id="chatMode"></span></h2>
+  <div class="chips" id="chips"></div></div>
+  <div id="msgs"></div>
+  <form class="ask" id="askF"><input id="askI" placeholder="e.g. Who has been inactive for more than 10 days?" autocomplete="off"><button class="pri">Ask</button></form>
+</section>
+</div>
+<p class="hint" style="text-align:center;margin-top:18px">Score = commits 35 + consistency 25 + PRs 15 + active repos 10 + languages 10 + stars 5. Keys and data stay in this browser.</p>
+</main>
+
+<style>
+dialog{border:0;border-radius:14px;padding:0;max-width:520px;width:calc(100% - 32px);background:var(--card);color:var(--ink)}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+.dlg{padding:20px}.dlg h2{margin:0 0 12px;color:var(--brand)}
+.dlg label{display:block;font-weight:600;margin:12px 0 4px}.dlg input,.dlg select{width:100%}
+.dlg small{color:var(--ink2);display:block;margin-top:4px}.dlg .row{display:flex;gap:10px;justify-content:flex-end;margin-top:18px}
+</style>
+<dialog id="dSet"><form class="dlg" method="dialog" id="setF"><h2>Settings</h2>
+  <label for="sTok">GitHub token (recommended)</label><input id="sTok" type="password" placeholder="ghp_...">
+  <small>Without it GitHub allows 60 requests/hour and commit counts are estimated from public events. Create one at github.com/settings/tokens (classic, no scopes).</small>
+  <label for="sKey">Gemini API key (for AI insights and chat)</label><input id="sKey" type="password" placeholder="AIza...">
+  <small>Free key from aistudio.google.com/apikey</small>
+  <label for="sModel">Gemini model</label><input id="sModel" value="gemini-2.5-flash">
+  <label for="sDays">Period (days)</label><select id="sDays"><option>7</option><option>14</option><option selected>30</option><option>60</option><option>90</option></select>
+  <small>Saved only in this browser.</small>
+  <div class="row"><button class="sec" value="cancel" formnovalidate>Cancel</button><button class="pri" value="ok" id="sSave">Save</button></div>
+</form></dialog>
+<div class="tip" id="tip"></div>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const store = {get(k, d){try{const v = localStorage.getItem("gs_"+k); return v == null ? d : JSON.parse(v)}catch(e){return d}},
+  set(k, v){try{localStorage.setItem("gs_"+k, JSON.stringify(v))}catch(e){}}};
+const S = {students: [], rows: [], stats: null, insights: null, demo: false,
+  token: store.get("token",""), key: store.get("key",""), model: store.get("model","gemini-2.5-flash"), days: store.get("days",30)};
+const CATS = ["Star Performer","Active","Needs Push","Inactive","Not Found"];
+const CC = {"Star Performer":"var(--blue)","Active":"var(--aqua)","Needs Push":"var(--yellow)","Inactive":"var(--red)","Not Found":"var(--gray)"};
+const BG = {"Star Performer":"#e3effc","Active":"#dcf5ee","Needs Push":"#fdf0d5","Inactive":"#fbe1e1","Not Found":"#eceef1"};
+const STEPS = [["Load roster","students.csv"],["Collect GitHub","API calls"],["Analyze","score & rank"],["AI insights","Gemini / rules"],["Build dashboard","report"]];
+const USER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const dayStr = d => d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+const utcDay = ts => ts.slice(0,10);
+
+/* ---------- workflow UI ---------- */
+function steps(active, done){ $("steps").innerHTML = STEPS.map(([t,s],i) =>
+  `<div class="step ${i<done?'done':i===active?'run':''}"><b>${t}</b>${s}</div>`).join(""); }
+function log(m){ $("log").textContent += ($("log").textContent ? "\n" : "") + m; $("log").scrollTop = 1e9; }
+steps(-1, 0);
+
+/* ---------- roster ---------- */
+function parseCSV(text){
+  const rows = []; let row = [], f = "", q = false;
+  for (let i = 0; i < text.length; i++){ const c = text[i];
+    if (q){ if (c === '"' && text[i+1] === '"'){ f += '"'; i++; } else if (c === '"') q = false; else f += c; }
+    else if (c === '"') q = true; else if (c === ","){ row.push(f); f = ""; }
+    else if (c === "\n" || c === "\r"){ if (c === "\r" && text[i+1] === "\n") i++; row.push(f); rows.push(row); row = []; f = ""; }
+    else f += c; }
+  if (f || row.length){ row.push(f); rows.push(row); }
+  const h = (rows.shift() || []).map(x => x.trim().toLowerCase().replace(/^﻿/,""));
+  const ix = k => h.indexOf(k);
+  return rows.filter(r => r.some(x => x.trim())).map(r => ({roll_no:(r[ix("roll_no")]||"").trim(), name:(r[ix("name")]||"").trim(),
+    github_username:(r[ix("github_username")]||"").trim().replace(/^@/,"").replace(/\/$/,"").split("/").pop(), section:(r[ix("section")]||"").trim()}))
+    .filter(s => s.github_username);
+}
+function setRoster(list, note){ S.students = list; S.demo = false; $("demo").hidden = true; $("nStu").textContent = list.length;
+  if (note) $("rosterHint").textContent = note; store.set("roster", list); }
+$("fCsv").onchange = async e => { const f = e.target.files[0]; if (!f) return;
+  const list = parseCSV(await f.text()); setRoster(list, `${f.name}: ${list.length} students with a GitHub username. Saved in this browser.`); };
+(async () => {
+  const saved = store.get("roster", null);
+  if (saved && saved.length){ setRoster(saved, `${saved.length} students from your last upload (saved in this browser).`); return; }
+  try { const r = await fetch("students.csv", {cache:"no-store"}); if (r.ok){ const list = parseCSV(await r.text());
+    if (list.length) setRoster(list, `${list.length} students loaded from students.csv on this site.`); } } catch(e){}
+})();
+
+/* ---------- GitHub ---------- */
+class RateLimit extends Error {}
+function cacheGet(k){ const c = store.get("c_"+k, null); return c && Date.now() - c.t < 3600e3 ? c.v : undefined; }
+function cacheSet(k, v){ store.set("c_"+k, {t: Date.now(), v}); }
+async function gh(path, opts = {}){
+  const headers = {"Accept":"application/vnd.github+json"}; if (S.token) headers.Authorization = "Bearer " + S.token;
+  const r = await fetch("https://api.github.com" + path, {...opts, headers: {...headers, ...(opts.headers||{})}});
+  if (r.status === 404) return null;
+  if ((r.status === 403 || r.status === 429) && r.headers.get("x-ratelimit-remaining") === "0"){
+    const m = Math.max(0, Math.round((+r.headers.get("x-ratelimit-reset")*1000 - Date.now())/60000));
+    throw new RateLimit(`GitHub rate limit reached (resets in ~${m} min). Add a GitHub token in Settings.`); }
+  if (r.status === 401) throw new Error("GitHub token is invalid. Fix it in Settings.");
+  if (!r.ok) throw new Error("GitHub error " + r.status);
+  return r.json();
+}
+async function resolveLogin(u){ if (!/^\d+$/.test(u)) return u; const x = await gh("/user/" + u); return x ? x.login : u; }
+const GQL_FIELDS = `login name avatarUrl url
+  repositories(first:30, ownerAffiliations:OWNER, isFork:false, orderBy:{field:PUSHED_AT,direction:DESC}){ totalCount nodes{ name url stargazerCount pushedAt createdAt primaryLanguage{name} } }
+  contributionsCollection(from:$from,to:$to){ totalCommitContributions totalPullRequestContributions totalIssueContributions
+    contributionCalendar{ weeks{ contributionDays{ date contributionCount } } } }`;
+async function fetchAll(list, days){
+  const out = {}, to = new Date(), from = new Date(to - days*864e5);
+  if (S.token){
+    const logins = [];
+    for (const s of list){ const u = await resolveLogin(s.github_username); s._login = u; logins.push(u); }
+    const todo = [...new Set(logins)].filter(u => { const c = cacheGet(`g_${u}_${days}`); if (c !== undefined){ out[u] = c; return false; } return true; });
+    const bad = todo.filter(u => !USER_RE.test(u)); bad.forEach(u => out[u] = {found:false});
+    const ok = todo.filter(u => USER_RE.test(u));
+    for (let i = 0; i < ok.length; i += 10){
+      const batch = ok.slice(i, i+10);
+      const query = `query($from:DateTime!,$to:DateTime!){ ${batch.map((u,j) => `u${j}: user(login:"${u}"){ ${GQL_FIELDS} }`).join("\n")} }`;
+      const r = await gh("/graphql", {method:"POST", body: JSON.stringify({query, variables:{from: from.toISOString(), to: to.toISOString()}})});
+      if (!r || (!r.data && r.errors)) throw new Error("GitHub GraphQL: " + (r?.errors?.[0]?.message || "failed"));
+      batch.forEach((u,j) => { const d = r.data["u"+j]; out[u] = d ? {found:true, mode:"gql", user:d} : {found:false}; cacheSet(`g_${u}_${days}`, out[u]); });
+      log(`  fetched ${Math.min(i+10, ok.length)}/${ok.length} profiles (GraphQL)`);
+    }
+  } else {
+    let n = 0;
+    for (const s of list){
+      const u = s._login = s.github_username; n++;
+      const c = cacheGet(`e_${u}`); if (c !== undefined){ out[u] = c; continue; }
+      if (!USER_RE.test(u) && !/^\d+$/.test(u)){ out[u] = {found:false}; continue; }
+      try {
+        const login = await resolveLogin(u); s._login = login;
+        const ev = await gh(`/users/${login}/events/public?per_page=100`);
+        out[login] = ev === null ? {found:false} : {found:true, mode:"events", events: ev};
+        cacheSet(`e_${login}`, out[login]);
+      } catch (e){
+        if (e instanceof RateLimit){ log("  " + e.message); list.slice(n-1).forEach(x => out[x._login || x.github_username] ??= {found:false, limited:true}); break; }
+        throw e;
+      }
+      if (n % 5 === 0) log(`  fetched ${n}/${list.length} (public events, no token)`);
+    }
+  }
+  return out;
+}
+
+/* ---------- metrics ---------- */
+function compute(s, raw, days){
+  const today = new Date(); const start = new Date(today); start.setDate(today.getDate() - days + 1);
+  const keys = []; for (let i = 0; i < days; i++){ const d = new Date(start); d.setDate(start.getDate()+i); keys.push(dayStr(d)); }
+  const base = {roll_no:s.roll_no, name:s.name || s.github_username, section:s.section, username:s._login || s.github_username};
+  if (!raw || !raw.found) return {...base, found:false, limited:!!raw?.limited, score:0, category:"Not Found", commits:0, prs:0, issues:0,
+    active_days:0, streak:0, repos_active:0, stars:0, languages:[], last_active:null, days_since_active:null, daily:keys.map(()=>0), avatar:"", url:""};
+  const daily = Object.fromEntries(keys.map(k => [k,0])); let commits = 0, prs = 0, issues = 0, langs = {}, stars = 0, reposActive = 0, avatar = "", url = "", hasLang = false, lastAny = null;
+  const inWin = k => k in daily;
+  if (raw.mode === "gql"){
+    const u = raw.user, c = u.contributionsCollection; avatar = u.avatarUrl; url = u.url;
+    commits = c.totalCommitContributions; prs = c.totalPullRequestContributions; issues = c.totalIssueContributions;
+    c.contributionCalendar.weeks.forEach(w => w.contributionDays.forEach(d => { if (inWin(d.date)) daily[d.date] += d.contributionCount; }));
+    hasLang = true;
+    u.repositories.nodes.forEach(r => { stars += r.stargazerCount; if (r.primaryLanguage) langs[r.primaryLanguage.name] = (langs[r.primaryLanguage.name]||0)+1;
+      if (r.pushedAt && inWin(utcDay(r.pushedAt)) ) reposActive++; if (r.pushedAt && (!lastAny || r.pushedAt > lastAny)) lastAny = r.pushedAt; });
+  } else {
+    const repos = new Set();
+    raw.events.forEach(e => { const k = utcDay(e.created_at); if (!avatar && e.actor){ avatar = e.actor.avatar_url; url = "https://github.com/" + e.actor.login; }
+      if (!lastAny || e.created_at > lastAny) lastAny = e.created_at;
+      if (!inWin(k)) return; const p = e.payload || {};
+      if (e.type === "PushEvent"){ const n = p.size || p.distinct_size || (p.commits||[]).length || 1; commits += n; daily[k] += n; repos.add(e.repo?.name); }
+      else if (e.type === "PullRequestEvent" && p.action === "opened"){ prs++; daily[k]++; }
+      else if (e.type === "IssuesEvent" && p.action === "opened"){ issues++; daily[k]++; }
+      else if (["CreateEvent","PullRequestReviewEvent","IssueCommentEvent","ReleaseEvent"].includes(e.type)){ daily[k]++; if (e.type === "CreateEvent") repos.add(e.repo?.name); } });
+    reposActive = repos.size; url = url || "https://github.com/" + base.username;
+  }
+  const series = keys.map(k => daily[k]); const active = series.filter(v => v > 0).length;
+  const sr = series[series.length-1] === 0 ? series.slice(0,-1) : series; let streak = 0; for (let i = sr.length-1; i >= 0 && sr[i] > 0; i--) streak++;
+  let lastIdx = -1; series.forEach((v,i) => { if (v > 0) lastIdx = i; });
+  const last = lastIdx >= 0 ? keys[lastIdx] : (lastAny ? utcDay(lastAny) : null);
+  const dsa = last ? Math.max(0, Math.round((new Date(dayStr(today)) - new Date(last)) / 864e5)) : null;
+  const cl = x => Math.max(0, Math.min(1, x)); const L = Object.entries(langs).sort((a,b) => b[1]-a[1]).map(x => x[0]);
+  let score = 35*cl(commits/30) + 25*cl(active/(days*0.5)) + 15*cl(prs/5) + 10*cl(reposActive/3) + (hasLang ? 10*cl(L.length/3) + 5*cl(stars/10) : 0);
+  if (!hasLang) score = score * 100 / 85;
+  score = Math.round(score);
+  let cat; if (active === 0){ score = Math.min(score, 10); cat = "Inactive"; } else cat = score >= 70 ? "Star Performer" : score >= 40 ? "Active" : "Needs Push";
+  return {...base, found:true, score, category:cat, commits, prs, issues, active_days:active, streak, repos_active:reposActive, stars,
+    languages:L.slice(0,5), last_active:last, days_since_active:dsa, daily:series, avatar, url};
+}
+function classStats(rows){
+  const f = rows.filter(r => r.found), cats = {}, langs = {};
+  CATS.forEach(c => cats[c] = rows.filter(r => r.category === c).length);
+  f.forEach(r => r.languages.forEach(l => langs[l] = (langs[l]||0)+1));
+  return {students:rows.length, found:f.length, active:f.filter(r => r.active_days > 0).length,
+    total_commits:f.reduce((a,r) => a+r.commits, 0), total_prs:f.reduce((a,r) => a+r.prs, 0),
+    avg_score: f.length ? Math.round(f.reduce((a,r) => a+r.score, 0)/f.length*10)/10 : 0, categories:cats,
+    languages:Object.entries(langs).sort((a,b) => b[1]-a[1]).slice(0,8)};
+}
+
+/* ---------- insights ---------- */
+function ruleInsights(){
+  const rows = S.rows, st = S.stats, f = rows.filter(r => r.found), top = f.filter(r => r.active_days > 0).slice(0,3),
+    low = f.filter(r => r.category === "Inactive" || r.category === "Needs Push"), miss = rows.filter(r => !r.found && !r.limited);
+  const recs = ["Appreciate the top performers in class to motivate others.","Ask inactive students to push their lab programs to GitHub weekly.",
+    "Run a 7-day commit streak challenge and re-run GitSphere to measure the change."];
+  if (miss.length) recs.push("Verify the GitHub usernames of: " + miss.map(r => r.username).join(", "));
+  return {source:"Rule-based", summary:`In the last ${S.days} days, ${st.active} of ${st.found} students with valid GitHub accounts were active, making ${st.total_commits} commits and ${st.total_prs} pull requests. The class average score is ${st.avg_score}/100. `
+    + (top.length ? `${top[0].name} leads with a score of ${top[0].score}. ` : "") + (low.length ? `${low.length} students need encouragement` : "Everyone is active")
+    + (miss.length ? `, and ${miss.length} username(s) could not be found.` : "."),
+    appreciations: top.map(r => ({name:r.name, message:`Great work! ${r.commits} commits over ${r.active_days} active days${r.languages.length ? " in " + r.languages.slice(0,2).join(", ") : ""}. Keep it up!`})),
+    nudges: low.slice(0,5).map(r => ({name:r.name, message:(r.active_days ? `Only ${r.active_days} active day(s) so far. ` : "No public activity in this period. ") + "Try pushing a small commit every day this week - even practice programs count."})),
+    recommendations: recs};
+}
+const brief = r => ({rank:r.rank, name:r.name, roll_no:r.roll_no, section:r.section, username:r.username, score:r.score, category:r.category, commits:r.commits,
+  prs:r.prs, active_days:r.active_days, streak:r.streak, repos_active:r.repos_active, languages:r.languages, last_active:r.last_active, days_since_active:r.days_since_active});
+async function gemini(body){
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(S.model)}:generateContent`,
+    {method:"POST", headers:{"Content-Type":"application/json","x-goog-api-key":S.key}, body:JSON.stringify(body)});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error?.message || ("Gemini error " + r.status));
+  return j;
+}
+async function aiInsights(){
+  const prompt = `You are GitSphere, an AI teaching assistant monitoring students' GitHub activity over the last ${S.days} days for an Indian engineering college faculty member.
+Write insights. Be specific (names, numbers), warm and motivating, never shaming. Only mention 'Not Found' students as usernames to verify.
+Return JSON: {"summary": "3-4 sentences", "appreciations":[{"name":"","message":"1-2 sentences"}] (max 3), "nudges":[{"name":"","message":""}] (max 5), "recommendations":["3 concrete faculty actions"]}
+CLASS: ${JSON.stringify(S.stats)}
+STUDENTS: ${JSON.stringify(S.rows.map(brief))}`;
+  const j = await gemini({contents:[{role:"user", parts:[{text:prompt}]}], generationConfig:{responseMimeType:"application/json", temperature:0.4}});
+  const t = (j.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
+  const o = JSON.parse(t.slice(t.indexOf("{"), t.lastIndexOf("}")+1));
+  return {source:"AI (" + S.model + ")", summary:String(o.summary||""), appreciations:o.appreciations||[], nudges:o.nudges||[], recommendations:o.recommendations||[]};
+}
+
+/* ---------- demo data ---------- */
+function rng(seed){ let h = 2166136261; for (const c of seed) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return () => { h += 0x6D2B79F5; let t = h; t = Math.imul(t ^ t>>>15, t|1); t ^= t + Math.imul(t ^ t>>>7, t|61); return ((t ^ t>>>14)>>>0)/4294967296; }; }
+const DEMO = [["Aarav Reddy",.95,["Python","JavaScript","Java"]],["Sneha Varma",.85,["Java","Python"]],["Karthik Naidu",.75,["JavaScript","TypeScript","HTML"]],
+  ["Divya Lakshmi",.65,["Python","Jupyter Notebook"]],["Rahul Chowdary",.55,["C++","Python"]],["Meghana Sai",.45,["Java","HTML"]],["Vamsi Krishna P",.35,["Python"]],
+  ["Harika Devi",.25,["HTML","CSS"]],["Sai Teja",.15,["Java"]],["Pavan Kumar",.08,["C"]],["Lahari M",0,["Python"]],["Charan Tej",0,[]]];
+function demoRaw(days){
+  const out = {}, list = [], today = new Date();
+  DEMO.forEach(([n,lv,L], i) => { const u = "demo-" + n.split(" ")[0].toLowerCase(), R = rng(u);
+    list.push({roll_no:"24A91A61" + String(i+1).padStart(2,"0"), name:n, github_username:u, _login:u, section: i < 6 ? "A" : "B"});
+    const cal = []; let commits = 0;
+    for (let k = days-1; k >= 0; k--){ const d = new Date(today); d.setDate(today.getDate()-k);
+      const n2 = R() < lv*.85*(k < days*.6 ? 1 : .7) ? 1 + Math.floor(R()*(2+8*lv)) : 0; commits += n2; cal.push({date:dayStr(d), contributionCount:n2}); }
+    const repos = Array.from({length: L.length ? 2 + Math.floor(R()*7) : 0}, (_,k) => { const ago = lv && R() < lv+.1 ? Math.floor(R()*days) : days + 5 + Math.floor(R()*200);
+      return {name:"repo"+k, url:"#", stargazerCount:Math.floor(lv*R()*6), pushedAt:new Date(today - ago*864e5).toISOString(), primaryLanguage:{name:L[k % L.length]}}; });
+    out[u] = {found:true, mode:"gql", user:{login:u, name:n, avatarUrl:"", url:"https://github.com/"+u, repositories:{nodes:repos},
+      contributionsCollection:{totalCommitContributions:commits, totalPullRequestContributions:Math.floor(lv*(2+R()*6)), totalIssueContributions:Math.floor(lv*R()*4),
+        contributionCalendar:{weeks:[{contributionDays:cal}]}}}}; });
+  list.push({roll_no:"24A91A6199", name:"Typo Username", github_username:"demo-wrong-username", _login:"demo-wrong-username", section:"B"});
+  out["demo-wrong-username"] = {found:false};
+  return {list, out};
+}
+
+/* ---------- run agent ---------- */
+async function run(){
+  $("bRun").disabled = $("bDemo").disabled = true; $("log").textContent = "";
+  try {
+    steps(0,0);
+    let list = S.students.map(s => ({...s})), raw;
+    if (S.demo){ const d = demoRaw(S.days); list = d.list; raw = d.out; }
+    if (!list.length) throw new Error("No students loaded. Upload students.csv or click Demo data.");
+    log(`[1/5] Roster: ${list.length} students`); await sleep(250);
+    steps(1,1);
+    if (!S.demo){ log(`[2/5] Fetching GitHub (${S.token ? "token: exact contributions" : "no token: public events, max 60 requests/hour"})`); raw = await fetchAll(list, S.days); }
+    else { log("[2/5] Demo data generated (synthetic)"); await sleep(400); }
+    steps(2,2);
+    S.rows = list.map(s => compute(s, raw[s._login || s.github_username], S.days)).sort((a,b) => b.score - a.score || b.commits - a.commits);
+    S.rows.forEach((r,i) => r.rank = i+1); S.stats = classStats(S.rows);
+    log(`[3/5] Analyzed: average score ${S.stats.avg_score}, ${S.stats.active}/${S.stats.found} active`); await sleep(250);
+    steps(3,3);
+    if (S.key){ try { S.insights = await aiInsights(); log(`[4/5] AI insights written by ${S.model}`); }
+      catch(e){ S.insights = ruleInsights(); S.insights.source = "Rule-based (Gemini failed)"; log("[4/5] Gemini failed: " + e.message + " - used rules"); } }
+    else { S.insights = ruleInsights(); log("[4/5] Rule-based insights (add a Gemini key in Settings for AI)"); }
+    steps(4,4); render(); steps(-1,5); log("[5/5] Dashboard ready");
+    store.set("last", {rows:S.rows, stats:S.stats, insights:S.insights, days:S.days, demo:S.demo, t:Date.now()});
+  } catch(e){ log("Error: " + e.message); steps(-1,0); }
+  $("bRun").disabled = $("bDemo").disabled = false;
+}
+$("bRun").onclick = run;
+$("bDemo").onclick = () => { S.demo = true; $("demo").hidden = false; $("nStu").textContent = DEMO.length + 1; $("rosterHint").textContent = "Demo: 13 fictional students. Upload a CSV to go back to your class."; run(); };
+$("bAI").onclick = async () => { if (!S.key){ openSet(); return; } $("bAI").disabled = true; $("bAI").textContent = "Writing...";
+  try { S.insights = await aiInsights(); renderInsights(); } catch(e){ $("src").textContent = "Gemini failed: " + e.message; }
+  $("bAI").disabled = false; $("bAI").textContent = "Generate with Gemini"; };
+
+/* ---------- render ---------- */
+function bars(el, items, color){ const m = Math.max(1, ...items.map(x => x[1]));
+  el.innerHTML = items.map(([k,v]) => `<div class="hbar"><span>${esc(k)}</span><div class="track"><div class="fill" style="width:${v/m*100}%;background:${color(k)}"></div></div><span class="n">${v}</span></div>`).join("")
+    || `<p class="hint">${S.token || S.demo ? "No data" : "Add a GitHub token in Settings to see languages."}</p>`; }
+function renderInsights(){ const I = S.insights;
+  $("src").textContent = I.source; $("summary").textContent = I.summary;
+  $("recs").innerHTML = (I.recommendations||[]).map(r => `<li>${esc(r)}</li>`).join("");
+  const msgs = (el, l, c, ch) => el.innerHTML = (l||[]).map(m => `<div class="msg"><div class="ic" style="background:${c}">${ch}</div><div><b>${esc(m.name)}</b><p>${esc(m.message)}</p></div></div>`).join("") || '<p class="hint">None</p>';
+  msgs($("apps"), I.appreciations, "var(--aqua)", "&#9733;"); msgs($("nudges"), I.nudges, "var(--accent)", "&#8593;"); }
+function render(){
+  const st = S.stats; $("empty").style.display = "none"; $("res").classList.add("on");
+  $("kpis").innerHTML = [[st.students,"Students tracked"],[`${st.active}/${st.found}`,"Active this period"],[st.total_commits.toLocaleString(),"Total commits"],[st.total_prs,"Pull requests"],[st.avg_score,"Average score / 100"]]
+    .map(([v,l]) => `<div class="card kpi"><div class="v">${esc(v)}</div><div class="l">${l}</div></div>`).join("");
+  renderInsights(); bars($("cats"), Object.entries(st.categories), k => CC[k]); bars($("langs"), st.languages, () => "var(--blue)");
+  const secs = [...new Set(S.rows.map(r => r.section).filter(Boolean))].sort();
+  $("fsec").innerHTML = '<option value="">All sections</option>' + secs.map(s => `<option>${esc(s)}</option>`).join("");
+  $("fcat").innerHTML = '<option value="">All categories</option>' + CATS.map(c => `<option>${c}</option>`).join("");
+  table(); $("chatMode").textContent = S.key ? "Agent: " + S.model + " with tools" : "Offline mode (add Gemini key for AI agent)";
+}
+let sortK = "rank", asc = true;
+function spark(r){ const d = r.daily, h = 26, m = Math.max(1, ...d), w = Math.max(2, Math.min(4, Math.floor(120/d.length)));
+  const start = new Date(); start.setDate(start.getDate() - d.length + 1);
+  return `<svg class="spark" width="${d.length*(w+1)}" height="${h}" data-w="${w+1}">` + d.map((v,i) => { const bh = v ? Math.max(3, v/m*(h-2)) : 1.5, dt = new Date(start); dt.setDate(start.getDate()+i);
+    return `<rect x="${i*(w+1)}" y="${h-bh}" width="${w}" height="${bh}" fill="${v ? "var(--blue)" : "var(--line)"}" data-t="${dayStr(dt)}: ${v} contribution${v==1?"":"s"}"/>`; }).join("") + "</svg>"; }
+const ini = n => n.split(/\s+/).map(x => x[0]).slice(0,2).join("").toUpperCase();
+function filtered(){ const q = $("q").value.toLowerCase(), fs = $("fsec").value, fc = $("fcat").value;
+  const rows = S.rows.filter(r => (!fs || r.section == fs) && (!fc || r.category == fc) && `${r.name} ${r.roll_no} ${r.username}`.toLowerCase().includes(q));
+  return rows.sort((a,b) => { let x = a[sortK], y = b[sortK]; if (Array.isArray(x)){ x = x.length; y = y.length; }
+    if (x == null) return 1; if (y == null) return -1; return (x > y ? 1 : x < y ? -1 : 0) * (asc ? 1 : -1); }); }
+function table(){ const rows = filtered(); $("cnt").textContent = `${rows.length} of ${S.rows.length} students`;
+  $("tb").innerHTML = rows.map(r => `<tr><td class="rank ${r.rank===1?"r1":r.rank===3?"r3":""}">${r.rank}</td>
+    <td><div class="who"><div class="av">${r.avatar ? `<img src="${esc(r.avatar)}" alt="" loading="lazy">` : esc(ini(r.name))}</div><div><b>${esc(r.name)}</b>
+      <small>${esc(r.roll_no)} · ${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">@${esc(r.username)}</a>` : "@" + esc(r.username)}</small></div></div></td>
+    <td><div class="score"><b>${r.score}</b><div class="track"><div class="fill" style="width:${r.score}%"></div></div></div></td>
+    <td><span class="badge" style="background:${BG[r.category]}"><i style="background:${CC[r.category]}"></i>${r.limited ? "Not checked" : r.category}</span></td>
+    <td class="num">${r.commits}</td><td class="num">${r.prs}</td><td class="num">${r.active_days}</td><td class="num">${r.streak ? r.streak+"d" : "-"}</td>
+    <td class="num">${r.repos_active}</td><td class="langs">${esc(r.languages.slice(0,3).join(", ")) || "-"}</td>
+    <td class="nw">${r.days_since_active == null ? "-" : r.days_since_active == 0 ? "Today" : r.days_since_active == 1 ? "Yesterday" : r.days_since_active + " days ago"}</td>
+    <td>${r.found ? spark(r) : `<span class="hint">${r.limited ? "rate limit - add token" : "username not found"}</span>`}</td></tr>`).join(""); }
+document.querySelectorAll("th[data-k]").forEach(th => th.onclick = () => { const k = th.dataset.k;
+  asc = sortK === k ? !asc : ["rank","name","category","days_since_active"].includes(k); sortK = k; table(); });
+["q","fsec","fcat"].forEach(id => $(id).oninput = table);
+$("bCsv").onclick = async () => { const cols = ["rank","roll_no","name","section","username","score","category","commits","prs","active_days","streak","repos_active","last_active"];
+  const csv = [cols.join(",") + ",languages"].concat(filtered().map(r => cols.map(c => `"${String(r[c] ?? "").replace(/"/g,'""')}"`).join(",") + `,"${r.languages.join(" / ")}"`)).join("\n");
+  try { await navigator.clipboard.writeText(csv); $("bCsv").textContent = "Copied - paste into Excel"; } catch(e){ $("bCsv").textContent = "Copy blocked by browser"; }
+  setTimeout(() => $("bCsv").textContent = "Copy as CSV", 2500); };
+const tip = $("tip");
+document.addEventListener("mousemove", e => { const svg = e.target.closest && e.target.closest("svg.spark"); if (!svg){ tip.style.display = "none"; return; }
+  const rs = svg.querySelectorAll("rect"), b = svg.getBoundingClientRect(), i = Math.min(rs.length-1, Math.max(0, Math.floor((e.clientX-b.left)/+svg.dataset.w)));
+  tip.textContent = rs[i].dataset.t; tip.style.display = "block"; tip.style.left = (e.clientX+12)+"px"; tip.style.top = (e.clientY-30)+"px"; });
+
+/* ---------- chat agent: Gemini function calling over local tools ---------- */
+const find = w => { w = String(w||"").toLowerCase().trim().replace(/^@/,""); return S.rows.find(r => r.username.toLowerCase() === w || r.roll_no.toLowerCase() === w) || S.rows.find(r => r.name.toLowerCase().includes(w)); };
+const TOOLS = {
+  class_summary:{d:"Overall class statistics: students, active count, commits, PRs, average score, categories, languages.", p:{}, f:() => ({period_days:S.days, ...S.stats})},
+  top_students:{d:"Top n students by GitSphere score, optionally one section.", p:{n:{type:"integer"}, section:{type:"string"}},
+    f:a => S.rows.filter(r => r.found && (!a.section || r.section === a.section)).slice(0, a.n || 5).map(brief)},
+  inactive_students:{d:"Students idle for at least min_days_idle days, never active, or with username not found.", p:{min_days_idle:{type:"integer"}},
+    f:a => S.rows.filter(r => !r.found || r.days_since_active == null || r.days_since_active >= (a.min_days_idle ?? 7)).map(brief)},
+  student_report:{d:"Full details of one student by name, roll number or GitHub username.", p:{who:{type:"string"}}, req:["who"],
+    f:a => { const r = find(a.who); return r ? {...brief(r), daily_activity:r.daily} : {error:"no student matching " + a.who}; }},
+  compare_students:{d:"Compare two students side by side.", p:{a:{type:"string"}, b:{type:"string"}}, req:["a","b"],
+    f:a => ({a: find(a.a) ? brief(find(a.a)) : "not found", b: find(a.b) ? brief(find(a.b)) : "not found"})},
+  students_by_language:{d:"Students with repositories in a programming language.", p:{language:{type:"string"}}, req:["language"],
+    f:a => S.rows.filter(r => r.languages.some(l => l.toLowerCase() === String(a.language).toLowerCase())).map(brief)},
+  refresh_student_live:{d:"Fetch fresh data for one GitHub username live from GitHub right now.", p:{username:{type:"string"}}, req:["username"],
+    f:async a => { if (S.demo) return {error:"live refresh disabled in demo mode"}; const s = {github_username:a.username, name:a.username, roll_no:"", section:""};
+      const raw = await fetchAll([s], S.days); return brief(compute(s, raw[s._login], S.days)); }},
+};
+const SYS = "You are GitSphere, an agentic AI assistant for a college faculty member, monitoring students' GitHub activity. Always use tools for facts; never invent numbers. Answer concisely with names and numbers in plain text (no markdown tables). Draft warm appreciation or motivation messages when asked. Score is 0-100 (commits 35, consistency 25, PRs 15, active repos 10, languages 10, stars 5).";
+let history = [], pending = null;
+function bubble(cls, text){ const d = document.createElement("div"); d.className = cls; d.textContent = text;
+  if (pending && cls === "tc") $("msgs").insertBefore(d, pending); else $("msgs").append(d); $("msgs").scrollTop = 1e9; return d; }
+async function agentAsk(q){
+  history.push({role:"user", parts:[{text:q}]});
+  const decl = Object.entries(TOOLS).map(([name,t]) => ({name, description:t.d, ...(Object.keys(t.p).length ? {parameters:{type:"object", properties:t.p, required:t.req||[]}} : {})}));
+  for (let i = 0; i < 6; i++){
+    const j = await gemini({systemInstruction:{parts:[{text:SYS}]}, contents:history, tools:[{functionDeclarations:decl}], generationConfig:{temperature:0.2}});
+    const c = j.candidates?.[0]?.content; if (!c) throw new Error("empty reply"); history.push(c);
+    const calls = (c.parts||[]).filter(p => p.functionCall);
+    if (!calls.length) return (c.parts||[]).map(p => p.text || "").join("").trim();
+    const resp = [];
+    for (const p of calls){ const {name, args} = p.functionCall; bubble("tc", `-> tool: ${name}(${JSON.stringify(args||{})})`);
+      let result; try { result = await TOOLS[name].f(args||{}); } catch(e){ result = {error:e.message}; }
+      resp.push({functionResponse:{name, response:{result}}}); }
+    history.push({role:"user", parts:resp});
+  }
+  return "I needed too many steps for that. Please ask more specifically.";
+}
+function offline(q){ const l = q.toLowerCase();
+  if (/top|best|lead/.test(l)) return TOOLS.top_students.f({n:5}).map(r => `${r.rank}. ${r.name} - score ${r.score}, ${r.commits} commits`).join("\n");
+  if (/inactive|idle|not active/.test(l)) return TOOLS.inactive_students.f({min_days_idle:7}).map(r => `- ${r.name} (@${r.username}): ${r.category === "Not Found" ? "username not found" : "last active " + (r.last_active || "never")}`).join("\n") || "Nobody is inactive.";
+  if (/summary|class|overall/.test(l)){ const s = S.stats; return `${s.active}/${s.found} active, ${s.total_commits} commits, ${s.total_prs} PRs, average score ${s.avg_score}.`; }
+  const r = find(q.replace(/about|show|details|of/gi, "").trim()); if (r) return Object.entries(brief(r)).map(([k,v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v ?? "-"}`).join("\n");
+  return "Offline mode. Try: top students, inactive, class summary, or a student name. Add a Gemini key in Settings for the full AI agent."; }
+const CHIPS = ["Who are the top 3 students?","Who has been inactive for more than 10 days?","Write an appreciation message for the best student","Who works in Python?","Give me a class summary"];
+$("chips").innerHTML = CHIPS.map(c => `<button class="sec" type="button">${esc(c)}</button>`).join("");
+$("chips").onclick = e => { if (e.target.tagName === "BUTTON"){ $("askI").value = e.target.textContent; $("askF").requestSubmit(); } };
+$("askF").onsubmit = async e => { e.preventDefault(); const q = $("askI").value.trim(); if (!q) return;
+  if (!S.rows.length){ bubble("bot bub", "Run the agent first so I have data."); return; }
+  $("askI").value = ""; bubble("me bub", q); const t = pending = bubble("bot bub", "Thinking...");
+  try { t.textContent = S.key ? (await agentAsk(q) || "(no answer)") : offline(q); } catch(err){ t.textContent = "Error: " + err.message; history = []; }
+  pending = null; $("msgs").scrollTop = 1e9; };
+
+/* ---------- settings ---------- */
+function openSet(){ $("sTok").value = S.token; $("sKey").value = S.key; $("sModel").value = S.model; $("sDays").value = S.days; $("dSet").showModal(); }
+$("bSet").onclick = openSet;
+$("dSet").onclose = () => { if ($("dSet").returnValue !== "ok") return;
+  S.token = $("sTok").value.trim(); S.key = $("sKey").value.trim(); S.model = $("sModel").value.trim() || "gemini-2.5-flash"; S.days = +$("sDays").value;
+  ["token","key","model","days"].forEach(k => store.set(k, S[k])); history = [];
+  if (S.rows.length) $("chatMode").textContent = S.key ? "Agent: " + S.model + " with tools" : "Offline mode (add Gemini key for AI agent)"; };
+
+/* restore last run */
+const last = store.get("last", null);
+if (last && last.rows){ Object.assign(S, {rows:last.rows, stats:last.stats, insights:last.insights, days:last.days});
+  if (last.demo){ S.demo = true; $("demo").hidden = false; } render(); steps(-1,5); log("Showing last run from " + new Date(last.t).toLocaleString() + ". Press Run agent to refresh."); }
+}
+</script>
+</body></html>
