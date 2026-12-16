@@ -146,8 +146,8 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
   <label for="sTok">GitHub token (recommended)</label><input id="sTok" type="password" placeholder="ghp_...">
   <small>Without it GitHub allows 60 requests/hour and commit counts are estimated from public events. Create one at github.com/settings/tokens (classic, no scopes).</small>
   <label for="sKey">Gemini API key (for AI insights and chat)</label><input id="sKey" type="password" placeholder="AIza...">
-  <small>Free key from aistudio.google.com/apikey (starts with AIza) or a Vertex AI express key (starts with AQ.)</small>
-  <label for="sModel">Gemini model</label><input id="sModel" value="gemini-2.5-flash">
+  <small>Free key from aistudio.google.com/apikey (starts with AQ. or AIza)</small>
+  <label for="sModel">Gemini model</label><input id="sModel" value="gemini-3.5-flash">
   <label for="sDays">Period (days)</label><select id="sDays"><option>7</option><option>14</option><option selected>30</option><option>60</option><option>90</option><option value="180">180 (6 months)</option><option value="365">365 (1 year)</option></select>
   <small>Without a token GitHub only keeps 90 days of public events.</small>
   <small>Saved only in this browser.</small>
@@ -162,7 +162,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 const store = {get(k, d){try{const v = localStorage.getItem("gs_"+k); return v == null ? d : JSON.parse(v)}catch(e){return d}},
   set(k, v){try{localStorage.setItem("gs_"+k, JSON.stringify(v))}catch(e){}}};
 const S = {students: [], rows: [], stats: null, insights: null, demo: false,
-  token: store.get("token",""), key: store.get("key",""), model: store.get("model","gemini-2.5-flash"), days: store.get("days",30)};
+  token: store.get("token",""), key: store.get("key",""), model: store.get("model","gemini-3.5-flash"), days: store.get("days",30)};
 const CATS = ["Star Performer","Active","Needs Push","Inactive","Not Found"];
 const CC = {"Star Performer":"var(--blue)","Active":"var(--aqua)","Needs Push":"var(--yellow)","Inactive":"var(--red)","Not Found":"var(--gray)"};
 const BG = {"Star Performer":"#e3effc","Active":"#dcf5ee","Needs Push":"#fdf0d5","Inactive":"#fbe1e1","Not Found":"#eceef1"};
@@ -330,10 +330,9 @@ function ruleInsights(){
 const brief = r => ({rank:r.rank, name:r.name, roll_no:r.roll_no, section:r.section, username:r.username, score:r.score, category:r.category, commits:r.commits,
   prs:r.prs, active_days:r.active_days, streak:r.streak, repos_active:r.repos_active, contributions_last_12_months:r.year_total, languages:r.languages, last_active:r.last_active, days_since_active:r.days_since_active});
 async function gemini(body){
-  const m = encodeURIComponent(S.model), vertex = S.key.startsWith("AQ.");   // AQ.* = Vertex AI express-mode key, AIza* = AI Studio key
-  const url = vertex ? `https://aiplatform.googleapis.com/v1/publishers/google/models/${m}:generateContent?key=${encodeURIComponent(S.key)}`
-                     : `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`;
-  const r = await fetch(url, {method:"POST", headers: vertex ? {"Content-Type":"application/json"} : {"Content-Type":"application/json","x-goog-api-key":S.key}, body:JSON.stringify(body)});
+  // works for both AI Studio key formats: AQ.* (current) and AIza* (older)
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(S.model)}:generateContent`,
+    {method:"POST", headers:{"Content-Type":"application/json","x-goog-api-key":S.key}, body:JSON.stringify(body)});
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error?.message || ("Gemini error " + r.status));
   return j;
@@ -513,7 +512,7 @@ S.key = cleanKey(S.key);
 function openSet(){ $("sTok").value = S.token; $("sKey").value = S.key; $("sModel").value = S.model; $("sDays").value = S.days; $("dSet").showModal(); }
 $("bSet").onclick = openSet;
 $("dSet").onclose = () => { if ($("dSet").returnValue !== "ok") return;
-  S.token = $("sTok").value.trim(); S.key = cleanKey($("sKey").value); S.model = $("sModel").value.trim() || "gemini-2.5-flash"; S.days = +$("sDays").value;
+  S.token = $("sTok").value.trim(); S.key = cleanKey($("sKey").value); S.model = $("sModel").value.trim() || "gemini-3.5-flash"; S.days = +$("sDays").value;
   ["token","key","model","days"].forEach(k => store.set(k, S[k])); history = [];
   if (S.rows.length) $("chatMode").textContent = S.key ? "Agent: " + S.model + " with tools" : "Offline mode (add Gemini key for AI agent)"; };
 
