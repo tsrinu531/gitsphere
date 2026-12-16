@@ -53,6 +53,8 @@ header .sec{background:rgba(255,255,255,.16);color:#fff}
   <div class="card"><h2>1. Students</h2>
     <div class="roster"><b id="nStu">0</b><span>students loaded</span>
       <label class="sec" style="padding:9px 14px;border-radius:9px;font-weight:600;cursor:pointer;margin-left:auto">Upload students.csv<input type="file" id="fCsv" accept=".csv" hidden></label></div>
+    <div class="roster" style="margin-top:10px"><select id="fSrc" aria-label="Data source"><option value="dept">Department data: 5 platforms, updated nightly</option><option value="csv">My CSV: GitHub only, fetched live</option></select>
+      <select id="fYear" aria-label="Year"><option value="">All years</option></select></div>
     <p class="hint" id="rosterHint">CSV columns: roll_no, name, github_username, section. The file stays in your browser.</p></div>
   <div class="card"><h2>2. Agent workflow</h2><div class="steps" id="steps"></div><div id="log"></div></div>
 </section>
@@ -82,7 +84,7 @@ header .sec{background:rgba(255,255,255,.16);color:#fff}
     <h2 style="margin-top:14px">Recommended actions</h2><ul class="recs" id="recs"></ul>
     <p style="margin:12px 0 0"><button class="sec" id="bAI">Generate with Gemini</button></p></div>
   <div class="card"><h2>Students by category</h2><div id="cats"></div></div>
-  <div class="card"><h2>Top languages</h2><div id="langs"></div></div>
+  <div class="card"><h2 id="langT">Top languages</h2><div id="langs"></div></div>
 </section>
 <section class="msgs">
   <div class="card"><h2>Appreciation</h2><div id="apps"></div></div>
@@ -102,7 +104,9 @@ th:hover{color:var(--brand)}td.num,th.num{text-align:right}td.num{font-variant-n
 .rank{font-weight:700;color:var(--ink2)}.r1{color:#c88a00}.r3{color:#a45d2a}
 .score{display:flex;align-items:center;gap:7px;min-width:110px}.score .track{flex:1;height:8px}.score .fill{background:var(--brand)}
 .badge{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;padding:3px 9px;border-radius:20px;white-space:nowrap;color:#222}
-.badge i{width:8px;height:8px;border-radius:50%}.nw{white-space:nowrap}.langs{color:var(--ink2);font-size:13px;max-width:150px}
+.badge i{width:8px;height:8px;border-radius:50%}
+.pc a{color:var(--ink);text-decoration:none;font-weight:600;white-space:nowrap}.dept table{min-width:1180px}.dept .who small{white-space:nowrap}.pc a:hover{color:var(--blue)}.pc small{display:block;color:var(--ink2);font-size:12px;white-space:nowrap}
+.nf{color:var(--red)!important;font-size:12.5px}.na{color:var(--ink2)}.nw{white-space:nowrap}.langs{color:var(--ink2);font-size:13px;max-width:150px}
 .tip{position:fixed;pointer-events:none;background:#191919;color:#fff;font-size:12px;padding:5px 8px;border-radius:6px;display:none;z-index:9}
 </style>
 <section class="card" style="margin-bottom:16px"><h2>Leaderboard</h2>
@@ -110,11 +114,8 @@ th:hover{color:var(--brand)}td.num,th.num{text-align:right}td.num{font-variant-n
     <select id="fsec"><option value="">All sections</option></select>
     <select id="fcat"><option value="">All categories</option></select>
     <button class="sec" id="bCsv">Copy as CSV</button><span class="cnt" id="cnt"></span></div>
-  <div class="tw"><table><thead><tr>
-    <th data-k="rank">#</th><th data-k="name">Student</th><th data-k="score">Score</th><th data-k="category">Category</th>
-    <th class="num" data-k="commits">Commits</th><th class="num" data-k="prs">PRs</th><th class="num" data-k="active_days">Active days</th>
-    <th class="num" data-k="streak">Streak</th><th class="num" data-k="repos_active">Active repos</th><th class="num" data-k="year_total">Last 12 months</th><th data-k="languages">Languages</th>
-    <th data-k="days_since_active">Last active</th><th>Daily activity</th></tr></thead><tbody id="tb"></tbody></table></div>
+  <div class="tw"><table><thead><tr id="thr"></tr></thead><tbody id="tb"></tbody></table></div>
+  <p style="text-align:center;margin:12px 0 0"><button class="sec" id="bMore" hidden>Show more</button></p>
 </section>
 
 <style>
@@ -161,9 +162,12 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const store = {get(k, d){try{const v = localStorage.getItem("gs_"+k); return v == null ? d : JSON.parse(v)}catch(e){return d}},
   set(k, v){try{localStorage.setItem("gs_"+k, JSON.stringify(v))}catch(e){}}};
-const S = {students: [], rows: [], stats: null, insights: null, demo: false,
+const S = {students: [], rows: [], stats: null, insights: null, demo: false, mode: "csv", dept: null, page: 100,
   token: store.get("token",""), key: store.get("key",""), model: store.get("model","gemini-3.5-flash"), days: store.get("days",30)};
 const CATS = ["Star Performer","Active","Needs Push","Inactive","Not Found"];
+const PLAT = [["leetcode","LeetCode"],["codechef","CodeChef"],["codeforces","Codeforces"],["hackerrank","HackerRank"],["github","GitHub"]];
+const PURL = {leetcode:h => `https://leetcode.com/u/${h}/`, codechef:h => `https://www.codechef.com/users/${h}`, codeforces:h => `https://codeforces.com/profile/${h}`,
+  hackerrank:h => `https://www.hackerrank.com/profile/${h}`, github:h => `https://github.com/${h}`};
 const CC = {"Star Performer":"var(--blue)","Active":"var(--aqua)","Needs Push":"var(--yellow)","Inactive":"var(--red)","Not Found":"var(--gray)"};
 const BG = {"Star Performer":"#e3effc","Active":"#dcf5ee","Needs Push":"#fdf0d5","Inactive":"#fbe1e1","Not Found":"#eceef1"};
 const STEPS = [["Load roster","students.csv"],["Collect GitHub","API calls"],["Analyze","score & rank"],["AI insights","Gemini / rules"],["Build dashboard","report"]];
@@ -193,15 +197,36 @@ function parseCSV(text){
     github_username:(r[ix("github_username")]||"").trim().replace(/^@/,"").replace(/\/$/,"").split("/").pop(), section:(r[ix("section")]||"").trim()}))
     .filter(s => s.github_username);
 }
-function setRoster(list, note){ S.students = list; S.demo = false; $("demo").hidden = true; $("nStu").textContent = list.length;
-  if (note) $("rosterHint").textContent = note; store.set("roster", list); }
+let csvNote = "";
+function setRoster(list, note){ S.students = list; S.demo = false; $("demo").hidden = true; if (note) csvNote = note; store.set("roster", list); showRoster(); }
+function deptList(){ const y = $("fYear").value; return (S.dept?.students || []).filter(s => !y || s.year === y); }
+function showRoster(){
+  $("fYear").hidden = S.mode !== "dept";
+  if (S.mode === "dept"){
+    const n = deptList().length, g = S.dept?.generated;
+    $("nStu").textContent = n.toLocaleString();
+    $("rosterHint").textContent = S.dept?.waiting ? `${n.toLocaleString()} students. Profile data appears after the nightly collector first runs.`
+      : `${n.toLocaleString()} students with LeetCode, CodeChef, Codeforces, HackerRank and GitHub profiles. Data collected ${g ? new Date(g).toLocaleString() : "-"}.`;
+  } else { $("nStu").textContent = S.students.length; $("rosterHint").textContent = csvNote || "CSV columns: roll_no, name, github_username, section. The file stays in your browser."; }
+}
 $("fCsv").onchange = async e => { const f = e.target.files[0]; if (!f) return;
-  const list = parseCSV(await f.text()); setRoster(list, `${f.name}: ${list.length} students with a GitHub username. Saved in this browser.`); };
-(async () => {
+  const list = parseCSV(await f.text()); S.mode = "csv"; $("fSrc").value = "csv"; store.set("mode", "csv");
+  setRoster(list, `${f.name}: ${list.length} students with a GitHub username. Saved in this browser.`); };
+$("fSrc").onchange = () => { S.mode = $("fSrc").value; store.set("mode", S.mode); S.demo = false; $("demo").hidden = true; showRoster(); };
+$("fYear").onchange = showRoster;
+const rosterReady = (async () => {
+  try { const r = await fetch("data/platforms.json", {cache:"no-store"});
+    if (r.ok) S.dept = await r.json();
+    else { const r2 = await fetch("data/students.json", {cache:"no-store"});
+      if (r2.ok){ const st = await r2.json(); S.dept = {waiting:true, generated:null, status:{}, students: st.map(x => ({...x, handles:Object.fromEntries(PLAT.map(([p]) => [p, x[p] || ""]))}))}; } } } catch(e){}
+  if (S.dept){ const ys = [...new Set(S.dept.students.map(s => s.year))].sort();
+    $("fYear").innerHTML = '<option value="">All years</option>' + ys.map(y => `<option>${esc(y)}</option>`).join(""); }
+  else $("fSrc").querySelector('option[value="dept"]').disabled = true;
   const saved = store.get("roster", null);
-  if (saved && saved.length){ setRoster(saved, `${saved.length} students from your last upload (saved in this browser).`); return; }
-  try { const r = await fetch("students.csv", {cache:"no-store"}); if (r.ok){ const list = parseCSV(await r.text());
-    if (list.length) setRoster(list, `${list.length} students loaded from students.csv on this site.`); } } catch(e){}
+  if (saved && saved.length){ S.students = saved; csvNote = `${saved.length} students from your last upload (saved in this browser).`; }
+  else { try { const r = await fetch("students.csv", {cache:"no-store"}); if (r.ok){ const list = parseCSV(await r.text());
+    if (list.length){ S.students = list; csvNote = `${list.length} students loaded from students.csv on this site.`; } } } catch(e){} }
+  S.mode = S.dept ? store.get("mode", "dept") : "csv"; $("fSrc").value = S.mode; showRoster();
 })();
 
 /* ---------- GitHub ---------- */
@@ -312,6 +337,66 @@ function classStats(rows){
     languages:Object.entries(langs).sort((a,b) => b[1]-a[1]).slice(0,8)};
 }
 
+/* ---------- department mode: 5 platforms ---------- */
+function computeDept(s){
+  const cl = x => Math.max(0, Math.min(1, x || 0)), ok = x => !!(x && x.found), H = s.handles || {};
+  const lc = s.leetcode || {}, cc = s.codechef || {}, cf = s.codeforces || {}, hr = s.hackerrank || {}, g = s.github || {};
+  const pts = {
+    leetcode: ok(lc) ? 18*cl(lc.solved/300) + 7*cl(((lc.rating||0)-1300)/700) : 0,
+    codechef: ok(cc) ? 9*cl((cc.solved||0)/150) + 6*cl(((cc.rating||0)-1000)/1000) : 0,
+    codeforces: ok(cf) ? 9*cl(((cf.rating||0)-800)/800) + 6*cl((cf.solved||0)/100) : 0,
+    hackerrank: ok(hr) ? 10*cl((hr.total_stars||0)/15) + 5*cl((hr.solved||0)/200) : 0,
+    github: ok(g) ? 15*cl((g.year_total||0)/300) + 10*cl((g.active_days_90||0)/30) + 5*cl((g.repos||0)/5) : 0};
+  const P = PLAT.map(x => x[0]), found = P.filter(p => ok(s[p])), linked = P.filter(p => H[p]);
+  const activity = (lc.solved||0) + (cc.solved||0) + (cf.solved||0) + (hr.solved||0) + (g.year_total||0);
+  let score = Math.round(Object.values(pts).reduce((a,b) => a+b, 0)), cat;
+  if (!found.length) cat = "Not Found"; else if (!activity) cat = "Inactive"; else cat = score >= 50 ? "Star Performer" : score >= 25 ? "Active" : "Needs Push";
+  const dsa = g.last_active ? Math.max(0, Math.round((new Date(dayStr(new Date())) - new Date(g.last_active)) / 864e5)) : null;
+  const top = (hr.badges || [])[0];
+  return {roll_no:s.roll_no, name:s.name, section:s.year, dept:s.dept, batch:s.batch, handles:H, username:H.github || H.leetcode || H.codechef || "",
+    found: found.length > 0, score, category:cat, pts, linked, notfound: linked.filter(p => s[p] && s[p].found === false),
+    lc_solved: ok(lc) ? lc.solved : null, lc_rating: lc.rating ?? null, lc_split: ok(lc) ? `${lc.easy}/${lc.medium}/${lc.hard}` : "",
+    cc_rating: ok(cc) ? (cc.rating ?? null) : null, cc_stars: cc.stars ?? null, cc_solved: ok(cc) ? (cc.solved ?? null) : null,
+    cf_rating: ok(cf) ? (cf.rating ?? 0) : null, cf_rank: cf.rank || "", cf_solved: cf.solved ?? null,
+    hr_stars: ok(hr) ? hr.total_stars : null, hr_top: top ? `${top.name} ${top.stars}★` : "", hr_solved: hr.solved ?? null,
+    gh_year: ok(g) ? g.year_total : null, gh_repos: g.repos ?? null, last_active: g.last_active || null, days_since_active: dsa,
+    daily: g.daily90 || [], languages: g.languages || [], avatar: g.avatar || "", url: ok(g) ? PURL.github(H.github) : "",
+    projects: s.projects || "", tech: s.tech || "",
+    commits: g.commits_year || 0, prs: g.prs_year || 0, active_days: g.active_days_90 || 0, streak: 0, repos_active: g.repos || 0, year_total: g.year_total ?? null};
+}
+function deptStats(rows){
+  const f = rows.filter(r => r.found), cats = {}, years = {};
+  CATS.forEach(c => cats[c] = rows.filter(r => r.category === c).length);
+  rows.forEach(r => { const y = years[r.section] ||= {students:0, score:0, star:0, inactive:0};
+    y.students++; y.score += r.score; y.star += r.category === "Star Performer"; y.inactive += r.category === "Inactive" || r.category === "Not Found"; });
+  Object.values(years).forEach(y => y.avg_score = Math.round(y.score / y.students * 10) / 10);
+  const has = {leetcode:"lc_solved", codechef:"cc_rating", codeforces:"cf_rating", hackerrank:"hr_stars", github:"gh_year"};
+  return {students:rows.length, found:f.length, active:f.filter(r => r.category !== "Inactive").length,
+    avg_score: rows.length ? Math.round(rows.reduce((a,r) => a+r.score, 0) / rows.length * 10) / 10 : 0, categories:cats,
+    platforms: PLAT.map(([p,l]) => [l, rows.filter(r => r[has[p]] != null || (p === "codechef" && r.cc_solved != null)).length]),
+    linked: Object.fromEntries(PLAT.map(([p,l]) => [l, rows.filter(r => r.handles[p]).length])),
+    not_found: Object.fromEntries(PLAT.map(([p,l]) => [l, rows.filter(r => r.notfound.includes(p)).length])),
+    lc_total: rows.reduce((a,r) => a + (r.lc_solved || 0), 0), gh_active90: rows.filter(r => r.active_days > 0).length,
+    by_year: Object.fromEntries(Object.entries(years).sort().map(([k,v]) => [k, {students:v.students, avg_score:v.avg_score, star_performers:v.star, inactive_or_no_profile:v.inactive}])),
+    total_commits: rows.reduce((a,r) => a + r.commits, 0), total_prs: rows.reduce((a,r) => a + r.prs, 0), languages: []};
+}
+function deptRule(){
+  const rows = S.rows, st = S.stats, top = rows.filter(r => r.found).slice(0,3);
+  const idle = rows.filter(r => r.category === "Inactive"), lc = rows.filter(r => r.lc_solved).sort((a,b) => b.lc_solved - a.lc_solved)[0];
+  const yrs = Object.entries(st.by_year).map(([y,v]) => `${y} ${v.avg_score}`).join(", ");
+  const fewest = Object.entries(st.linked).sort((a,b) => a[1]-b[1])[0];
+  const nf = Object.values(st.not_found).reduce((a,b) => a+b, 0);
+  return {source:"Rule-based", summary:`${st.students.toLocaleString()} students tracked across LeetCode, CodeChef, Codeforces, HackerRank and GitHub. The average coding score is ${st.avg_score}/100 (by year: ${yrs}). `
+      + `${st.categories["Star Performer"]} students are Star Performers, and ${st.lc_total.toLocaleString()} LeetCode problems have been solved in total`
+      + (lc ? `, led by ${lc.name} with ${lc.lc_solved}. ` : ". ") + `${idle.length} students show no activity on any linked platform.`,
+    appreciations: top.map(r => ({name:r.name, message:`Excellent all-round coding: score ${r.score}` + (r.lc_solved ? `, ${r.lc_solved} LeetCode problems` : "") + (r.cc_rating ? `, CodeChef rating ${r.cc_rating}` : "") + (r.gh_year ? `, ${r.gh_year} GitHub contributions this year` : "") + ". Keep inspiring your classmates!"})),
+    nudges: idle.slice(0,5).map(r => ({name:r.name, message:"Your coding profiles are set up but show no solved problems yet. Start with 2 easy LeetCode problems this week - small steps build the habit."})),
+    recommendations: [`${fewest[0]} is the least used platform (${fewest[1]} of ${st.students} students linked): run a short session on getting started there.`,
+      `Ask the ${idle.length} inactive students to solve at least 5 problems a week, then check their progress here.`,
+      `${nf} linked usernames were not found on their platform: share the not-found list with class representatives to correct them.`,
+      "Recognise the top performers of each year in class to motivate others."]};
+}
+
 /* ---------- insights ---------- */
 function ruleInsights(){
   const rows = S.rows, st = S.stats, f = rows.filter(r => r.found), top = f.filter(r => r.active_days > 0).slice(0,3),
@@ -327,7 +412,14 @@ function ruleInsights(){
     nudges: low.slice(0,5).map(r => ({name:r.name, message:(r.active_days ? `Only ${r.active_days} active day(s) so far. ` : "No public activity in this period. ") + "Try pushing a small commit every day this week - even practice programs count."})),
     recommendations: recs};
 }
-const brief = r => ({rank:r.rank, name:r.name, roll_no:r.roll_no, section:r.section, username:r.username, score:r.score, category:r.category, commits:r.commits,
+const briefDept = r => ({rank:r.rank, name:r.name, roll_no:r.roll_no, year:r.section, dept:r.dept, score:r.score, category:r.category,
+  leetcode: r.handles.leetcode ? (r.lc_solved != null ? {solved:r.lc_solved, easy_medium_hard:r.lc_split, contest_rating:r.lc_rating} : "not found") : "no profile",
+  codechef: r.handles.codechef ? (r.cc_rating != null || r.cc_solved != null ? {rating:r.cc_rating, stars:r.cc_stars, solved:r.cc_solved} : "not found") : "no profile",
+  codeforces: r.handles.codeforces ? (r.cf_rating != null ? {rating:r.cf_rating, rank:r.cf_rank, solved:r.cf_solved} : "not found") : "no profile",
+  hackerrank: r.handles.hackerrank ? (r.hr_stars != null ? {total_stars:r.hr_stars, top_badge:r.hr_top, solved:r.hr_solved} : "not found") : "no profile",
+  github: r.handles.github ? (r.gh_year != null ? {contributions_12_months:r.gh_year, active_days_90:r.active_days, repos:r.gh_repos, last_active:r.last_active} : "not found") : "no profile",
+  projects:r.projects, tech_stack:r.tech});
+const brief = r => r.handles ? briefDept(r) : ({rank:r.rank, name:r.name, roll_no:r.roll_no, section:r.section, username:r.username, score:r.score, category:r.category, commits:r.commits,
   prs:r.prs, active_days:r.active_days, streak:r.streak, repos_active:r.repos_active, contributions_last_12_months:r.year_total, languages:r.languages, last_active:r.last_active, days_since_active:r.days_since_active});
 async function gemini(body){
   // works for both AI Studio key formats: AQ.* (current) and AIza* (older)
@@ -338,6 +430,20 @@ async function gemini(body){
   return j;
 }
 async function aiInsights(){
+  if (isDept()){
+    const top = S.rows.filter(r => r.found).slice(0, 15).map(brief), idle = S.rows.filter(r => r.category === "Inactive").slice(0, 10).map(r => r.name);
+    const p2 = `You are GitSphere, an AI teaching assistant for an Indian engineering college. It tracks students' coding profiles on LeetCode, CodeChef, Codeforces, HackerRank and GitHub (data collected nightly).
+Write insights for the faculty. Be specific (names, numbers, years), warm and motivating, never shaming. Compare the years where useful.
+Coding score 0-100: LeetCode 25, CodeChef 15, Codeforces 15, HackerRank 15, GitHub 30.
+Return JSON: {"summary": "4-5 sentences", "appreciations":[{"name":"","message":"1-2 sentences"}] (max 3), "nudges":[{"name":"","message":""}] (max 5), "recommendations":["4 concrete faculty actions"]}
+STATS: ${JSON.stringify(S.stats)}
+TOP 15 STUDENTS: ${JSON.stringify(top)}
+SOME INACTIVE STUDENTS: ${JSON.stringify(idle)}`;
+    const j = await gemini({contents:[{role:"user", parts:[{text:p2}]}], generationConfig:{responseMimeType:"application/json", temperature:0.4}});
+    const t = (j.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
+    const o = JSON.parse(t.slice(t.indexOf("{"), t.lastIndexOf("}")+1));
+    return {source:"AI (" + S.model + ")", summary:String(o.summary||""), appreciations:o.appreciations||[], nudges:o.nudges||[], recommendations:o.recommendations||[]};
+  }
   const prompt = `You are GitSphere, an AI teaching assistant monitoring students' GitHub activity over the last ${S.days} days for an Indian engineering college faculty member.
 Write insights. Be specific (names, numbers), warm and motivating, never shaming. Only mention 'Not Found' students as usernames to verify.
 Return JSON: {"summary": "3-4 sentences", "appreciations":[{"name":"","message":"1-2 sentences"}] (max 3), "nudges":[{"name":"","message":""}] (max 5), "recommendations":["3 concrete faculty actions"]}
@@ -376,6 +482,25 @@ async function run(){
   $("bRun").disabled = $("bDemo").disabled = true; $("log").textContent = "";
   try {
     steps(0,0); $("demo").hidden = !S.demo;
+    if (S.mode === "dept" && !S.demo){ await rosterReady;
+      if (!S.dept) throw new Error("Department data not found on this site.");
+      const list = deptList(); log(`[1/5] Roster: ${list.length.toLocaleString()} students${$("fYear").value ? " (" + $("fYear").value + ")" : ""} from department data`); await sleep(250);
+      steps(1,1);
+      if (S.dept.waiting) throw new Error("The nightly collector has not run yet. Open the repository's Actions tab and run 'GitSphere nightly collector'.");
+      const stt = S.dept.status || {};
+      log("[2/5] Nightly data from " + new Date(S.dept.generated).toLocaleString() + " - found: " + PLAT.map(([p,l]) => `${l} ${stt[p]?.ok ? (stt[p].found ?? "?") : "failed"}`).join(", ")); await sleep(300);
+      steps(2,2);
+      S.rows = list.map(computeDept).sort((a,b) => b.score - a.score || (b.lc_solved||0) - (a.lc_solved||0));
+      S.rows.forEach((r,i) => r.rank = i+1); S.stats = deptStats(S.rows);
+      log(`[3/5] Analyzed: average coding score ${S.stats.avg_score}, ${S.stats.categories["Star Performer"]} Star Performers`); await sleep(250);
+      steps(3,3);
+      if (S.key){ try { S.insights = await aiInsights(); log(`[4/5] AI insights written by ${S.model}`); }
+        catch(e){ S.insights = deptRule(); S.insights.source = "Rule-based (Gemini failed)"; log("[4/5] Gemini failed: " + e.message + " - used rules"); } }
+      else { S.insights = deptRule(); log("[4/5] Rule-based insights (add a Gemini key in Settings for AI)"); }
+      steps(4,4); S.page = 100; sortK = "rank"; asc = true; render(); steps(-1,5); log("[5/5] Dashboard ready");
+      try { store.set("last", {rows:S.rows, stats:S.stats, insights:S.insights, days:S.days, demo:false, mode:"dept", t:Date.now()}); } catch(e){}
+      return;
+    }
     let list = S.students.map(s => ({...s})), raw;
     if (S.demo){ const d = demoRaw(S.days); list = d.list; raw = d.out; }
     if (!list.length) throw new Error("No students loaded. Upload students.csv or click Demo data.");
@@ -391,10 +516,10 @@ async function run(){
     if (S.key){ try { S.insights = await aiInsights(); log(`[4/5] AI insights written by ${S.model}`); }
       catch(e){ S.insights = ruleInsights(); S.insights.source = "Rule-based (Gemini failed)"; log("[4/5] Gemini failed: " + e.message + " - used rules"); } }
     else { S.insights = ruleInsights(); log("[4/5] Rule-based insights (add a Gemini key in Settings for AI)"); }
-    steps(4,4); render(); steps(-1,5); log("[5/5] Dashboard ready");
+    steps(4,4); S.page = 100; sortK = "rank"; asc = true; render(); steps(-1,5); log("[5/5] Dashboard ready");
     store.set("last", {rows:S.rows, stats:S.stats, insights:S.insights, days:S.days, demo:S.demo, t:Date.now()});
   } catch(e){ log("Error: " + e.message); steps(-1,0); }
-  $("bRun").disabled = $("bDemo").disabled = false;
+  finally { $("bRun").disabled = $("bDemo").disabled = false; }
 }
 $("bRun").onclick = run;
 $("bDemo").onclick = () => { S.demo = true; $("demo").hidden = false; $("nStu").textContent = DEMO.length + 1; $("rosterHint").textContent = "Demo: 13 fictional students. Upload a CSV to go back to your class."; run(); };
@@ -412,26 +537,63 @@ function renderInsights(){ const I = S.insights;
   const msgs = (el, l, c, ch) => el.innerHTML = (l||[]).map(m => `<div class="msg"><div class="ic" style="background:${c}">${ch}</div><div><b>${esc(m.name)}</b><p>${esc(m.message)}</p></div></div>`).join("") || '<p class="hint">None</p>';
   msgs($("apps"), I.appreciations, "var(--aqua)", "&#9733;"); msgs($("nudges"), I.nudges, "var(--accent)", "&#8593;"); }
 function render(){
-  const st = S.stats; $("empty").style.display = "none"; $("res").classList.add("on");
-  $("kpis").innerHTML = [[st.students,"Students tracked"],[`${st.active}/${st.found}`,"Active this period"],[st.total_commits.toLocaleString(),"Total commits"],[st.total_prs,"Pull requests"],[st.avg_score,"Average score / 100"]]
-    .map(([v,l]) => `<div class="card kpi"><div class="v">${esc(v)}</div><div class="l">${l}</div></div>`).join("");
-  renderInsights(); bars($("cats"), Object.entries(st.categories), k => CC[k]); bars($("langs"), st.languages, () => "var(--blue)");
+  const st = S.stats, D = isDept(); $("empty").style.display = "none"; $("res").classList.add("on");
+  $("langT").textContent = D ? "Platform profiles with data" : "Top languages";
+  $("thr").innerHTML = (D ? HEAD_DEPT : HEAD_GH).map(([k,l,n]) => `<th${n ? ' class="num"' : ""}${k ? ` data-k="${k}"` : ""}>${l}</th>`).join("");
+  const kp = D ? [[st.students.toLocaleString(),"Students tracked"],[st.avg_score,"Average coding score / 100"],[st.categories["Star Performer"],"Star Performers"],
+      [st.lc_total.toLocaleString(),"LeetCode problems solved"],[st.gh_active90.toLocaleString(),"Active on GitHub (90 days)"]]
+    : [[st.students,"Students tracked"],[`${st.active}/${st.found}`,"Active this period"],[st.total_commits.toLocaleString(),"Total commits"],[st.total_prs,"Pull requests"],[st.avg_score,"Average score / 100"]];
+  $("kpis").innerHTML = kp.map(([v,l]) => `<div class="card kpi"><div class="v">${esc(v)}</div><div class="l">${l}</div></div>`).join("");
+  renderInsights();
+  if (D){ bars($("cats"), Object.entries(st.categories).map(([k,v]) => [k === "Not Found" ? "No profiles" : k, v]), k => CC[k === "No profiles" ? "Not Found" : k]);
+    bars($("langs"), st.platforms, () => "var(--blue)"); }
+  else { bars($("cats"), Object.entries(st.categories), k => CC[k]); bars($("langs"), st.languages, () => "var(--blue)"); }
   const secs = [...new Set(S.rows.map(r => r.section).filter(Boolean))].sort();
-  $("fsec").innerHTML = '<option value="">All sections</option>' + secs.map(s => `<option>${esc(s)}</option>`).join("");
-  $("fcat").innerHTML = '<option value="">All categories</option>' + CATS.map(c => `<option>${c}</option>`).join("");
-  table(); $("chatMode").textContent = S.key ? "Agent: " + S.model + " with tools" : "Offline mode (add Gemini key for AI agent)";
+  $("fsec").innerHTML = `<option value="">${D ? "All years" : "All sections"}</option>` + secs.map(s => `<option>${esc(s)}</option>`).join("");
+  $("fcat").innerHTML = '<option value="">All categories</option>' + CATS.map(c => `<option value="${c}">${D && c === "Not Found" ? "No profiles" : c}</option>`).join("");
+  document.querySelector(".tw").classList.toggle("dept", D); bindSort(); table();
+  $("chips").innerHTML = (D ? CHIPS_DEPT : CHIPS).map(c => `<button class="sec" type="button">${esc(c)}</button>`).join("");
+  $("chatMode").textContent = S.key ? "Agent: " + S.model + " with tools" : "Offline mode (add Gemini key for AI agent)";
 }
 let sortK = "rank", asc = true;
+const isDept = () => !S.demo && S.rows.length > 0 && !!S.rows[0].handles;
+const HEAD_GH = [["rank","#"],["name","Student"],["score","Score"],["category","Category"],["commits","Commits",1],["prs","PRs",1],["active_days","Active days",1],
+  ["streak","Streak",1],["repos_active","Active repos",1],["year_total","Last 12 months",1],["languages","Languages"],["days_since_active","Last active"],["","Daily activity"]];
+const HEAD_DEPT = [["rank","#"],["name","Student"],["score","Coding score"],["category","Category"],["lc_solved","LeetCode"],["cc_rating","CodeChef"],
+  ["cf_rating","Codeforces"],["hr_stars","HackerRank"],["gh_year","GitHub (12 mo)"],["days_since_active","Last GitHub"],["","GitHub, 13 weeks"]];
+function pcell(r, p, main, sub){ const h = r.handles[p];
+  if (!h) return '<td class="pc"><span class="na">-</span></td>';
+  if (r.notfound.includes(p) || main == null) return `<td class="pc"><a class="nf" href="${esc(PURL[p](h))}" target="_blank" rel="noopener">not found</a><small>${esc(h)}</small></td>`;
+  return `<td class="pc"><a href="${esc(PURL[p](h))}" target="_blank" rel="noopener">${esc(main)}</a><small>${esc(sub || "")}</small></td>`; }
+function bindSort(){ document.querySelectorAll("th[data-k]").forEach(th => th.onclick = () => { const k = th.dataset.k;
+  asc = sortK === k ? !asc : ["rank","name","category","days_since_active"].includes(k); sortK = k; S.page = 100; table(); }); }
+const lastTxt = r => r.days_since_active == null ? "-" : r.days_since_active == 0 ? "Today" : r.days_since_active == 1 ? "Yesterday" : r.days_since_active + " days ago";
+function rowDept(r){ return `<tr><td class="rank ${r.rank===1?"r1":r.rank===3?"r3":""}">${r.rank}</td>
+    <td><div class="who"><div class="av">${r.avatar ? `<img src="${esc(r.avatar)}" alt="" loading="lazy">` : esc(ini(r.name))}</div><div><b>${esc(r.name)}</b><small>${esc(r.roll_no)} · ${esc(r.section)}</small></div></div></td>
+    <td><div class="score"><b>${r.score}</b><div class="track"><div class="fill" style="width:${r.score}%"></div></div></div></td>
+    <td><span class="badge" style="background:${BG[r.category]}"><i style="background:${CC[r.category]}"></i>${r.category === "Not Found" ? "No profiles" : r.category}</span></td>
+    ${pcell(r, "leetcode", r.lc_solved != null ? r.lc_solved + " solved" : null, r.lc_rating ? "rating " + r.lc_rating : r.lc_split ? "E/M/H " + r.lc_split : "")}
+    ${pcell(r, "codechef", r.cc_rating != null ? r.cc_rating + (r.cc_stars ? " · " + r.cc_stars + "★" : "") : (r.cc_solved != null ? r.cc_solved + " solved" : null), r.cc_rating != null && r.cc_solved != null ? r.cc_solved + " solved" : "")}
+    ${pcell(r, "codeforces", r.cf_rating != null ? (r.cf_rating || "unrated") : null, [r.cf_rank, r.cf_solved != null ? r.cf_solved + " solved" : ""].filter(Boolean).join(" · "))}
+    ${pcell(r, "hackerrank", r.hr_stars != null ? r.hr_stars + "★ total" : null, r.hr_top)}
+    ${pcell(r, "github", r.gh_year != null ? r.gh_year + " contrib." : null, r.gh_repos != null ? r.gh_repos + " repos" : "")}
+    <td class="nw">${lastTxt(r)}</td><td>${r.daily.length ? sparkW(r.daily) : '<span class="na">-</span>'}</td></tr>`; }
+function sparkW(d){ const wk = []; for (let i = d.length; i > 0; i -= 7) wk.unshift(d.slice(Math.max(0, i-7), i).reduce((a,b) => a+b, 0));
+  const h = 26, m = Math.max(1, ...wk), end = new Date();
+  return `<svg class="spark" width="${wk.length*8}" height="${h}" data-w="8">` + wk.map((v,i) => { const bh = v ? Math.max(3, v/m*(h-2)) : 1.5, dt = new Date(end); dt.setDate(end.getDate() - (wk.length-1-i)*7 - 6);
+    return `<rect x="${i*8}" y="${h-bh}" width="6" height="${bh}" fill="${v ? "var(--blue)" : "var(--line)"}" data-t="Week of ${dayStr(dt)}: ${v} contribution${v==1?"":"s"}"/>`; }).join("") + "</svg>"; }
 function spark(r){ const d = r.daily, h = 26, m = Math.max(1, ...d), w = Math.max(2, Math.min(4, Math.floor(120/d.length)));
   const start = new Date(); start.setDate(start.getDate() - d.length + 1);
   return `<svg class="spark" width="${d.length*(w+1)}" height="${h}" data-w="${w+1}">` + d.map((v,i) => { const bh = v ? Math.max(3, v/m*(h-2)) : 1.5, dt = new Date(start); dt.setDate(start.getDate()+i);
     return `<rect x="${i*(w+1)}" y="${h-bh}" width="${w}" height="${bh}" fill="${v ? "var(--blue)" : "var(--line)"}" data-t="${dayStr(dt)}: ${v} contribution${v==1?"":"s"}"/>`; }).join("") + "</svg>"; }
 const ini = n => n.split(/\s+/).map(x => x[0]).slice(0,2).join("").toUpperCase();
 function filtered(){ const q = $("q").value.toLowerCase(), fs = $("fsec").value, fc = $("fcat").value;
-  const rows = S.rows.filter(r => (!fs || r.section == fs) && (!fc || r.category == fc) && `${r.name} ${r.roll_no} ${r.username}`.toLowerCase().includes(q));
+  const rows = S.rows.filter(r => (!fs || r.section == fs) && (!fc || r.category == fc) && `${r.name} ${r.roll_no} ${r.username} ${r.handles ? Object.values(r.handles).join(" ") : ""}`.toLowerCase().includes(q));
   return rows.sort((a,b) => { let x = a[sortK], y = b[sortK]; if (Array.isArray(x)){ x = x.length; y = y.length; }
     if (x == null) return 1; if (y == null) return -1; return (x > y ? 1 : x < y ? -1 : 0) * (asc ? 1 : -1); }); }
-function table(){ const rows = filtered(); $("cnt").textContent = `${rows.length} of ${S.rows.length} students`;
+function table(){ const all = filtered(), rows = all.slice(0, S.page); $("cnt").textContent = `${all.length.toLocaleString()} of ${S.rows.length.toLocaleString()} students`;
+  $("bMore").hidden = all.length <= S.page; $("bMore").textContent = `Show more (${(all.length - S.page).toLocaleString()} left)`;
+  if (isDept()){ $("tb").innerHTML = rows.map(rowDept).join(""); return; }
   $("tb").innerHTML = rows.map(r => `<tr><td class="rank ${r.rank===1?"r1":r.rank===3?"r3":""}">${r.rank}</td>
     <td><div class="who"><div class="av">${r.avatar ? `<img src="${esc(r.avatar)}" alt="" loading="lazy">` : esc(ini(r.name))}</div><div><b>${esc(r.name)}</b>
       <small>${esc(r.roll_no)} · ${r.url ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">@${esc(r.username)}</a>` : "@" + esc(r.username)}</small></div></div></td>
@@ -441,10 +603,10 @@ function table(){ const rows = filtered(); $("cnt").textContent = `${rows.length
     <td class="num">${r.repos_active}</td><td class="num">${r.year_total ?? "-"}</td><td class="langs">${esc(r.languages.slice(0,3).join(", ")) || "-"}</td>
     <td class="nw">${r.days_since_active == null ? (r.found && !S.token && !S.demo ? "over 90 days" : "-") : r.days_since_active == 0 ? "Today" : r.days_since_active == 1 ? "Yesterday" : r.days_since_active + " days ago"}</td>
     <td>${r.found ? spark(r) : `<span class="hint">${r.limited ? "rate limit - add token" : "username not found"}</span>`}</td></tr>`).join(""); }
-document.querySelectorAll("th[data-k]").forEach(th => th.onclick = () => { const k = th.dataset.k;
-  asc = sortK === k ? !asc : ["rank","name","category","days_since_active"].includes(k); sortK = k; table(); });
-["q","fsec","fcat"].forEach(id => $(id).oninput = table);
-$("bCsv").onclick = async () => { const cols = ["rank","roll_no","name","section","username","score","category","commits","prs","active_days","streak","repos_active","last_active"];
+["q","fsec","fcat"].forEach(id => $(id).oninput = () => { S.page = 100; table(); });
+$("bMore").onclick = () => { S.page += 200; table(); };
+$("bCsv").onclick = async () => { const cols = isDept() ? ["rank","roll_no","name","section","dept","score","category","lc_solved","lc_rating","cc_rating","cc_stars","cc_solved","cf_rating","cf_solved","hr_stars","hr_top","gh_year","last_active"]
+    : ["rank","roll_no","name","section","username","score","category","commits","prs","active_days","streak","repos_active","last_active"];
   const csv = [cols.join(",") + ",languages"].concat(filtered().map(r => cols.map(c => `"${String(r[c] ?? "").replace(/"/g,'""')}"`).join(",") + `,"${r.languages.join(" / ")}"`)).join("\n");
   try { await navigator.clipboard.writeText(csv); $("bCsv").textContent = "Copied - paste into Excel"; } catch(e){ $("bCsv").textContent = "Copy blocked by browser"; }
   setTimeout(() => $("bCsv").textContent = "Copy as CSV", 2500); };
@@ -457,7 +619,7 @@ document.addEventListener("mousemove", e => { const svg = e.target.closest && e.
 const find = w => { w = String(w||"").toLowerCase().trim().replace(/^@/,""); return S.rows.find(r => r.username.toLowerCase() === w || r.roll_no.toLowerCase() === w) || S.rows.find(r => r.name.toLowerCase().includes(w)); };
 const TOOLS = {
   class_summary:{d:"Overall class statistics: students, active count, commits, PRs, average score, categories, languages.", p:{}, f:() => ({period_days:S.days, ...S.stats})},
-  top_students:{d:"Top n students by GitSphere score, optionally one section.", p:{n:{type:"integer"}, section:{type:"string"}},
+  top_students:{d:"Top n students by GitSphere score, optionally one section or year (e.g. '2nd Year').", p:{n:{type:"integer"}, section:{type:"string"}},
     f:a => S.rows.filter(r => r.found && (!a.section || r.section === a.section)).slice(0, a.n || 5).map(brief)},
   inactive_students:{d:"Students idle for at least min_days_idle days, never active, or with username not found.", p:{min_days_idle:{type:"integer"}},
     f:a => S.rows.filter(r => !r.found || r.days_since_active == null || r.days_since_active >= (a.min_days_idle ?? 7)).map(brief)},
@@ -467,10 +629,20 @@ const TOOLS = {
     f:a => ({a: find(a.a) ? brief(find(a.a)) : "not found", b: find(a.b) ? brief(find(a.b)) : "not found"})},
   students_by_language:{d:"Students with repositories in a programming language.", p:{language:{type:"string"}}, req:["language"],
     f:a => S.rows.filter(r => r.languages.some(l => l.toLowerCase() === String(a.language).toLowerCase())).map(brief)},
+  platform_leaderboard:{d:"Top n students on one platform (leetcode, codechef, codeforces, hackerrank or github), optionally for one year like '3rd Year'. Department data only.",
+    p:{platform:{type:"string"}, n:{type:"integer"}, year:{type:"string"}}, req:["platform"],
+    f:a => { const k = {leetcode:"lc_solved", codechef:"cc_rating", codeforces:"cf_rating", hackerrank:"hr_stars", github:"gh_year"}[String(a.platform).toLowerCase()];
+      if (!k) return {error:"platform must be leetcode, codechef, codeforces, hackerrank or github"};
+      return S.rows.filter(r => r[k] != null && (!a.year || r.section === a.year)).sort((x,y) => y[k] - x[k]).slice(0, a.n || 10).map(brief); }},
+  students_missing_profile:{d:"Students who have not linked a profile, or whose username was not found, on one platform; optionally one year. Department data only.",
+    p:{platform:{type:"string"}, year:{type:"string"}}, req:["platform"],
+    f:a => { const p = String(a.platform).toLowerCase(); const rows = S.rows.filter(r => r.handles && (!a.year || r.section === a.year));
+      return {no_profile: rows.filter(r => !r.handles[p]).map(r => r.name + " (" + r.roll_no + ")"), not_found: rows.filter(r => r.notfound.includes(p)).map(r => r.name + " (" + r.roll_no + ", " + r.handles[p] + ")")}; }},
   refresh_student_live:{d:"Fetch fresh data for one GitHub username live from GitHub right now.", p:{username:{type:"string"}}, req:["username"],
     f:async a => { if (S.demo) return {error:"live refresh disabled in demo mode"}; const s = {github_username:a.username, name:a.username, roll_no:"", section:""};
       const raw = await fetchAll([s], S.days); return brief(compute(s, raw[s._login], S.days)); }},
 };
+const SYS_DEPT = "You are GitSphere, an agentic AI assistant for a college faculty member. You track students' coding profiles on LeetCode, CodeChef, Codeforces, HackerRank and GitHub, collected nightly. Years are '2nd Year', '3rd Year', '4th Year' (use these exact strings in tool arguments; class_summary has per-year figures). Always use tools for facts; never invent numbers. Answer concisely with names, roll numbers and numbers in plain text (no markdown tables). Draft warm appreciation or motivation messages when asked. Coding score 0-100: LeetCode 25, CodeChef 15, Codeforces 15, HackerRank 15, GitHub 30.";
 const SYS = "You are GitSphere, an agentic AI assistant for a college faculty member, monitoring students' GitHub activity. Always use tools for facts; never invent numbers. Answer concisely with names and numbers in plain text (no markdown tables). Draft warm appreciation or motivation messages when asked. Score is 0-100 (commits 35, consistency 25, PRs 15, active repos 10, languages 10, stars 5).";
 let history = [], pending = null;
 function bubble(cls, text){ const d = document.createElement("div"); d.className = cls; d.textContent = text;
@@ -479,7 +651,7 @@ async function agentAsk(q){
   history.push({role:"user", parts:[{text:q}]});
   const decl = Object.entries(TOOLS).map(([name,t]) => ({name, description:t.d, ...(Object.keys(t.p).length ? {parameters:{type:"object", properties:t.p, required:t.req||[]}} : {})}));
   for (let i = 0; i < 6; i++){
-    const j = await gemini({systemInstruction:{parts:[{text:SYS}]}, contents:history, tools:[{functionDeclarations:decl}], generationConfig:{temperature:0.2}});
+    const j = await gemini({systemInstruction:{parts:[{text: isDept() ? SYS_DEPT : SYS}]}, contents:history, tools:[{functionDeclarations:decl}], generationConfig:{temperature:0.2}});
     const c = j.candidates?.[0]?.content; if (!c) throw new Error("empty reply"); history.push(c);
     const calls = (c.parts||[]).filter(p => p.functionCall);
     if (!calls.length) return (c.parts||[]).map(p => p.text || "").join("").trim();
@@ -492,11 +664,15 @@ async function agentAsk(q){
   return "I needed too many steps for that. Please ask more specifically.";
 }
 function offline(q){ const l = q.toLowerCase();
-  if (/top|best|lead/.test(l)) return TOOLS.top_students.f({n:5}).map(r => `${r.rank}. ${r.name} - score ${r.score}, ${r.commits} commits`).join("\n");
+  if (/top|best|lead/.test(l) && !/leetcode|codechef|codeforces|hackerrank|github/.test(l)) return TOOLS.top_students.f({n:5}).map(r => `${r.rank}. ${r.name} - score ${r.score}` + (r.year ? ` (${r.year})` : `, ${r.commits} commits`)).join("\n");
   if (/inactive|idle|not active/.test(l)) return TOOLS.inactive_students.f({min_days_idle:7}).map(r => `- ${r.name} (@${r.username}): ${r.category === "Not Found" ? "username not found" : "last active " + (r.last_active || "never")}`).join("\n") || "Nobody is inactive.";
+  if (isDept() && /leetcode|codechef|codeforces|hackerrank|github/.test(l)){ const p = l.match(/leetcode|codechef|codeforces|hackerrank|github/)[0];
+    return TOOLS.platform_leaderboard.f({platform:p, n:5}).map((r,i) => `${i+1}. ${r.name} (${r.year}) - ${JSON.stringify(r[p])}`).join("\n"); }
+  if (isDept() && /summary|class|overall|year/.test(l)){ const s = S.stats; return `${s.students} students, average coding score ${s.avg_score}. ` + Object.entries(s.by_year).map(([y,v]) => `${y}: ${v.students} students, avg ${v.avg_score}, ${v.star_performers} Star Performers`).join("; "); }
   if (/summary|class|overall/.test(l)){ const s = S.stats; return `${s.active}/${s.found} active, ${s.total_commits} commits, ${s.total_prs} PRs, average score ${s.avg_score}.`; }
   const r = find(q.replace(/about|show|details|of/gi, "").trim()); if (r) return Object.entries(brief(r)).map(([k,v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v ?? "-"}`).join("\n");
   return "Offline mode. Try: top students, inactive, class summary, or a student name. Add a Gemini key in Settings for the full AI agent."; }
+const CHIPS_DEPT = ["Top 5 LeetCode solvers in 3rd Year","Who has the highest CodeChef rating?","Compare the three years","Which 4th Year students have no Codeforces profile?","Write an appreciation message for the top student"];
 const CHIPS = ["Who are the top 3 students?","Who has been inactive for more than 10 days?","Write an appreciation message for the best student","Who works in Python?","Give me a class summary"];
 $("chips").innerHTML = CHIPS.map(c => `<button class="sec" type="button">${esc(c)}</button>`).join("");
 $("chips").onclick = e => { if (e.target.tagName === "BUTTON"){ $("askI").value = e.target.textContent; $("askF").requestSubmit(); } };
@@ -518,7 +694,7 @@ $("dSet").onclose = () => { if ($("dSet").returnValue !== "ok") return;
 
 /* restore last run */
 const last = store.get("last", null);
-if (last && last.rows){ Object.assign(S, {rows:last.rows, stats:last.stats, insights:last.insights, days:last.days});
+if (last && last.rows && last.rows.length){ Object.assign(S, {rows:last.rows, stats:last.stats, insights:last.insights, days:last.days});
   if (last.demo){ $("demo").hidden = false; if (!S.students.length) S.demo = true; } render(); steps(-1,5); log("Showing last run from " + new Date(last.t).toLocaleString() + ". Press Run agent to refresh."); }
 }
 </script>
