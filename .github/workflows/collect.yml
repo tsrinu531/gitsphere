@@ -1,0 +1,40 @@
+name: GitSphere nightly collector
+
+on:
+  schedule:
+    - cron: "30 20 * * *"   # every day at 02:00 IST
+  workflow_dispatch:        # "Run workflow" button for a manual refresh
+    inputs:
+      only:
+        description: "Platforms to refresh (blank = all): github,leetcode,codechef,codeforces,hackerrank"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: collector
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests openpyxl
+      - name: Collect profile data
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+        run: python collector/collect.py --only "${{ github.event.inputs.only }}"
+      - name: Save data
+        run: |
+          git config user.name "gitsphere-bot"
+          git config user.email "gitsphere-bot@users.noreply.github.com"
+          git add data/platforms.json data/students.json
+          git diff --cached --quiet || git commit -m "Nightly data $(date -u +%F)"
+          git pull --rebase && git push
