@@ -149,6 +149,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
   <label for="sKey">Gemini API key (for AI insights and chat)</label><input id="sKey" type="password" placeholder="AIza...">
   <small>Free key from aistudio.google.com/apikey (starts with AQ. or AIza)</small>
   <label for="sModel">Gemini model</label><input id="sModel" value="gemini-3.5-flash">
+  <small>If this model's free quota runs out, GitSphere switches to Flash-Lite, then to built-in answers.</small>
   <label for="sDays">Period (days)</label><select id="sDays"><option>7</option><option>14</option><option selected>30</option><option>60</option><option>90</option><option value="180">180 (6 months)</option><option value="365">365 (1 year)</option></select>
   <small>Without a token GitHub only keeps 90 days of public events.</small>
   <small>Saved only in this browser.</small>
@@ -421,14 +422,29 @@ const briefDept = r => ({rank:r.rank, name:r.name, roll_no:r.roll_no, year:r.sec
   projects:r.projects, tech_stack:r.tech});
 const brief = r => r.handles ? briefDept(r) : ({rank:r.rank, name:r.name, roll_no:r.roll_no, section:r.section, username:r.username, score:r.score, category:r.category, commits:r.commits,
   prs:r.prs, active_days:r.active_days, streak:r.streak, repos_active:r.repos_active, contributions_last_12_months:r.year_total, languages:r.languages, last_active:r.last_active, days_since_active:r.days_since_active});
-async function gemini(body){
+/* Free quota is counted per model, so when one model is used up or busy we move to the next. */
+const BACKUP_MODELS = ["gemini-3.5-flash-lite","gemini-3.1-flash-lite"];
+let blocked = store.get("blocked", {}), usedModel = "";
+const modelList = () => { const all = [...new Set([S.model, ...BACKUP_MODELS])]; return all.filter(m => !(blocked[m] > Date.now())); };
+function waitMs(msg){ const m = String(msg).match(/retry in (?:(\d+)h)?(?:(\d+)m(?!s))?(?:([\d.]+)s)?/i);
+  return m ? ((+m[1]||0)*3600 + (+m[2]||0)*60 + (+m[3]||0))*1000 : 0; }
+async function geminiOnce(model, body){
   // works for both AI Studio key formats: AQ.* (current) and AIza* (older)
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(S.model)}:generateContent`,
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
     {method:"POST", headers:{"Content-Type":"application/json","x-goog-api-key":S.key}, body:JSON.stringify(body)});
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error?.message || ("Gemini error " + r.status));
-  return j;
+  if (!r.ok){ const msg = j.error?.message || ("Gemini error " + r.status), e = new Error(msg);
+    e.tryNext = [404,429,500,503].includes(r.status);
+    if (r.status === 429){ blocked[model] = Date.now() + (waitMs(msg) || 60000); store.set("blocked", blocked); }
+    throw e; }
+  usedModel = model; return j;
 }
+async function withModels(job){
+  let err = new Error("Today's free Gemini quota is used up on all models.");
+  for (const m of modelList()){ try { return await job(m); } catch(e){ err = e; if (!e.tryNext) throw e; } }
+  throw err;
+}
+const gemini = body => withModels(m => geminiOnce(m, body));
 async function aiInsights(){
   if (isDept()){
     const top = S.rows.filter(r => r.found).slice(0, 15).map(brief), idle = S.rows.filter(r => r.category === "Inactive").slice(0, 10).map(r => r.name);
@@ -442,7 +458,7 @@ SOME INACTIVE STUDENTS: ${JSON.stringify(idle)}`;
     const j = await gemini({contents:[{role:"user", parts:[{text:p2}]}], generationConfig:{responseMimeType:"application/json", temperature:0.4}});
     const t = (j.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
     const o = JSON.parse(t.slice(t.indexOf("{"), t.lastIndexOf("}")+1));
-    return {source:"AI (" + S.model + ")", summary:String(o.summary||""), appreciations:o.appreciations||[], nudges:o.nudges||[], recommendations:o.recommendations||[]};
+    return {source:"AI (" + usedModel + ")", summary:String(o.summary||""), appreciations:o.appreciations||[], nudges:o.nudges||[], recommendations:o.recommendations||[]};
   }
   const prompt = `You are GitSphere, an AI teaching assistant monitoring students' GitHub activity over the last ${S.days} days for an Indian engineering college faculty member.
 Write insights. Be specific (names, numbers), warm and motivating, never shaming. Only mention 'Not Found' students as usernames to verify.
@@ -452,7 +468,7 @@ STUDENTS: ${JSON.stringify(S.rows.map(brief))}`;
   const j = await gemini({contents:[{role:"user", parts:[{text:prompt}]}], generationConfig:{responseMimeType:"application/json", temperature:0.4}});
   const t = (j.candidates?.[0]?.content?.parts || []).map(p => p.text || "").join("");
   const o = JSON.parse(t.slice(t.indexOf("{"), t.lastIndexOf("}")+1));
-  return {source:"AI (" + S.model + ")", summary:String(o.summary||""), appreciations:o.appreciations||[], nudges:o.nudges||[], recommendations:o.recommendations||[]};
+  return {source:"AI (" + usedModel + ")", summary:String(o.summary||""), appreciations:o.appreciations||[], nudges:o.nudges||[], recommendations:o.recommendations||[]};
 }
 
 /* ---------- demo data ---------- */
@@ -494,7 +510,7 @@ async function run(){
       S.rows.forEach((r,i) => r.rank = i+1); S.stats = deptStats(S.rows);
       log(`[3/5] Analyzed: average coding score ${S.stats.avg_score}, ${S.stats.categories["Star Performer"]} Star Performers`); await sleep(250);
       steps(3,3);
-      if (S.key){ try { S.insights = await aiInsights(); log(`[4/5] AI insights written by ${S.model}`); }
+      if (S.key){ try { S.insights = await aiInsights(); log(`[4/5] AI insights written by ${usedModel}`); }
         catch(e){ S.insights = deptRule(); S.insights.source = "Rule-based (Gemini failed)"; log("[4/5] Gemini failed: " + e.message + " - used rules"); } }
       else { S.insights = deptRule(); log("[4/5] Rule-based insights (add a Gemini key in Settings for AI)"); }
       steps(4,4); S.page = 100; sortK = "rank"; asc = true; render(); steps(-1,5); log("[5/5] Dashboard ready");
@@ -513,7 +529,7 @@ async function run(){
     S.rows.forEach((r,i) => r.rank = i+1); S.stats = classStats(S.rows);
     log(`[3/5] Analyzed: average score ${S.stats.avg_score}, ${S.stats.active}/${S.stats.found} active`); await sleep(250);
     steps(3,3);
-    if (S.key){ try { S.insights = await aiInsights(); log(`[4/5] AI insights written by ${S.model}`); }
+    if (S.key){ try { S.insights = await aiInsights(); log(`[4/5] AI insights written by ${usedModel}`); }
       catch(e){ S.insights = ruleInsights(); S.insights.source = "Rule-based (Gemini failed)"; log("[4/5] Gemini failed: " + e.message + " - used rules"); } }
     else { S.insights = ruleInsights(); log("[4/5] Rule-based insights (add a Gemini key in Settings for AI)"); }
     steps(4,4); S.page = 100; sortK = "rank"; asc = true; render(); steps(-1,5); log("[5/5] Dashboard ready");
@@ -553,7 +569,7 @@ function render(){
   $("fcat").innerHTML = '<option value="">All categories</option>' + CATS.map(c => `<option value="${c}">${D && c === "Not Found" ? "No profiles" : c}</option>`).join("");
   document.querySelector(".tw").classList.toggle("dept", D); bindSort(); table();
   $("chips").innerHTML = (D ? CHIPS_DEPT : CHIPS).map(c => `<button class="sec" type="button">${esc(c)}</button>`).join("");
-  $("chatMode").textContent = S.key ? "Agent: " + S.model + " with tools" : "Offline mode (add Gemini key for AI agent)";
+  chatLabel();
 }
 let sortK = "rank", asc = true;
 const isDept = () => !S.demo && S.rows.length > 0 && !!S.rows[0].handles;
@@ -648,22 +664,98 @@ let history = [], pending = null;
 function bubble(cls, text){ const d = document.createElement("div"); d.className = cls; d.textContent = text;
   if (pending && cls === "tc") $("msgs").insertBefore(d, pending); else $("msgs").append(d); $("msgs").scrollTop = 1e9; return d; }
 async function agentAsk(q){
-  history.push({role:"user", parts:[{text:q}]});
   const decl = Object.entries(TOOLS).map(([name,t]) => ({name, description:t.d, ...(Object.keys(t.p).length ? {parameters:{type:"object", properties:t.p, required:t.req||[]}} : {})}));
-  for (let i = 0; i < 6; i++){
-    const j = await gemini({systemInstruction:{parts:[{text: isDept() ? SYS_DEPT : SYS}]}, contents:history, tools:[{functionDeclarations:decl}], generationConfig:{temperature:0.2}});
-    const c = j.candidates?.[0]?.content; if (!c) throw new Error("empty reply"); history.push(c);
-    const calls = (c.parts||[]).filter(p => p.functionCall);
-    if (!calls.length) return (c.parts||[]).map(p => p.text || "").join("").trim();
-    const resp = [];
-    for (const p of calls){ const {name, args} = p.functionCall; bubble("tc", `-> tool: ${name}(${JSON.stringify(args||{})})`);
-      let result; try { result = await TOOLS[name].f(args||{}); } catch(e){ result = {error:e.message}; }
-      resp.push({functionResponse:{name, response:{result}}}); }
-    history.push({role:"user", parts:resp});
-  }
-  return "I needed too many steps for that. Please ask more specifically.";
+  // each model starts the question fresh: tool-call signatures from one model are not valid on another
+  const answer = await withModels(async model => {
+    const work = [...history.slice(-8), {role:"user", parts:[{text:q}]}];
+    for (let i = 0; i < 6; i++){
+      const j = await geminiOnce(model, {systemInstruction:{parts:[{text: isDept() ? SYS_DEPT : SYS}]}, contents:work, tools:[{functionDeclarations:decl}], generationConfig:{temperature:0.2}});
+      const c = j.candidates?.[0]?.content; if (!c) throw new Error("empty reply"); work.push(c);
+      const calls = (c.parts||[]).filter(p => p.functionCall);
+      if (!calls.length) return (c.parts||[]).filter(p => !p.thought).map(p => p.text || "").join("").trim();
+      const resp = [];
+      for (const p of calls){ const {name, args} = p.functionCall; bubble("tc", `-> tool: ${name}(${JSON.stringify(args||{})})`);
+        let result; try { result = await TOOLS[name].f(args||{}); } catch(e){ result = {error:e.message}; }
+        resp.push({functionResponse:{name, response:{result}}}); }
+      work.push({role:"user", parts:resp});
+    }
+    return "I needed too many steps for that. Please ask more specifically.";
+  });
+  remember(q, answer); return answer;
 }
+function remember(q, a){ if (a) history.push({role:"user", parts:[{text:q}]}, {role:"model", parts:[{text:a}]}); }
+
+/* ---------- instant answers: common questions answered from the loaded data, no Gemini request ---------- */
+const METRIC = {leetcode:{main:"lc_solved", solved:"lc_solved", rating:"lc_rating"}, codechef:{main:"cc_rating", solved:"cc_solved", rating:"cc_rating"},
+  codeforces:{main:"cf_rating", solved:"cf_solved", rating:"cf_rating"}, hackerrank:{main:"hr_stars", solved:"hr_solved", stars:"hr_stars"}, github:{main:"gh_year", repos:"gh_repos"}};
+const UNIT = {lc_solved:"problems solved", lc_rating:"contest rating", cc_rating:"rating", cc_solved:"problems solved", cf_rating:"rating", cf_solved:"problems solved",
+  hr_stars:"stars", hr_solved:"problems solved", gh_year:"contributions in 12 months", gh_repos:"repos", score:"coding score / 100"};
+const PNAME = Object.fromEntries(PLAT);
+const FILLER = new Set(("a an and the of for in on from by with to me my our is are was who whom which what has have had been be do does did give show list tell create make generate prepare please "
+  + "student students coder coders solver solvers programmer performer performers person people name names year years top best highest most leader leaders leaderboard toppers topper first rank ranker "
+  + "rating rated solved solving problems problem stars star repos repositories contributions contribution coding score platform wise all three overall compare comparison flash card cards flashcard "
+  + "no not without missing linked link profile profiles account accounts dont don't inactive idle active more than over days day github").split(" "));
+function parseQ(q){
+  let t = " " + q.toLowerCase().replace(/[?.,!:]/g, " ") + " ";
+  t = t.replace(/leet\s+code/g,"leetcode").replace(/code\s+chef/g,"codechef").replace(/code\s+forces/g,"codeforces").replace(/hacker\s+rank/g,"hackerrank").replace(/git\s+hub/g,"github").replace(/flash\s+card/g,"flashcard");
+  const plats = [...new Set(t.match(/leetcode|codechef|codeforces|hackerrank|github/g) || [])];
+  const yrs = [...t.matchAll(/\b(?:([234])\s*(?:nd|rd|th)?|(second|third|fourth|final))[\s-]*(?:years?|yrs?)\b/g)].map(m => +m[1] || {second:2,third:3,fourth:4,final:4}[m[2]]);
+  let rest = t.replace(/\b(?:[234]\s*(?:nd|rd|th)?|second|third|fourth|final)[\s-]*(?:years?|yrs?)\b/g," ").replace(/leetcode|codechef|codeforces|hackerrank|github/g," ");
+  const num = rest.match(/\b\d{1,3}\b/); rest = rest.replace(/\b\d{1,3}\b/," ");
+  const extra = rest.split(/\s+/).filter(w => w && !FILLER.has(w));
+  return {t, platform:plats[0], many:plats.length > 1 || yrs.length > 1, year:yrs[0] ? ["","","2nd Year","3rd Year","4th Year"][yrs[0]] : "", n:num ? +num[0] : 0, extra};
+}
+const metricOf = p => !p.platform ? "score" : METRIC[p.platform][/\bsolv/.test(p.t) ? "solved" : /\brat(ing|ed)/.test(p.t) ? "rating" : /\bstars?\b/.test(p.t) ? "stars" : /\brepos/.test(p.t) ? "repos" : "main"] || METRIC[p.platform].main;
+const ranked = (k, year) => S.rows.filter(r => r.found && r[k] != null && (!year || r.section === year)).sort((a,b) => b[k] - a[k]);
+// returns null when the question is not one it fully understands, so Gemini gets it
+function quick(q){
+  if (!isDept()) return null;
+  const p = parseQ(q); if (p.many) return null;
+  const scope = p.year || "all years";
+  if (/flashcard|\bcards?\b/.test(p.t)){
+    if (p.extra.length){ const r = find(p.extra.join(" ")); return r ? {card:r, key:"score", title:"Student Spotlight"} : null; }
+    const k = metricOf(p), list = ranked(k, p.year); if (!list.length) return "No data for that yet.";
+    const tied = list.filter(r => r[k] === list[0][k]);
+    return {card:list[0], key:k, title:(p.year ? p.year + " " : "") + (p.platform ? PNAME[p.platform] + " Topper" : "Top Coder"),
+      note:tied.length > 1 ? `${tied.length} students are tied on ${list[0][k]} ${UNIT[k]}. This card shows the one with the highest overall coding score. Also tied: ${tied.slice(1,6).map(r => r.name).join(", ")}${tied.length > 6 ? ", ..." : ""}.` : ""};
+  }
+  if (p.extra.length) return null;
+  if (p.platform && /\b(no|not|without|missing|dont|don't)\b/.test(p.t)){
+    const m = TOOLS.students_missing_profile.f({platform:p.platform, year:p.year}), cut = l => l.slice(0,60).join("\n") + (l.length > 60 ? `\n... and ${l.length-60} more` : "");
+    return `${PNAME[p.platform]}, ${scope}\n\nNo profile linked: ${m.no_profile.length}\n${cut(m.no_profile)}\n\nUsername not found: ${m.not_found.length}\n${cut(m.not_found)}`.trim();
+  }
+  if (/\bcompar/.test(p.t) && /\byears\b/.test(p.t) && !p.year && !p.platform)
+    return Object.entries(S.stats.by_year).map(([y,v]) => `${y}: ${v.students} students, average score ${v.avg_score}, ${v.star_performers} Star Performers, ${v.inactive_or_no_profile} inactive or no profile`).join("\n");
+  if (/\b(inactive|idle)\b/.test(p.t) && (!p.platform || p.platform === "github")){
+    const d = p.n || 7, more = /more than|over/.test(p.t), l = S.rows.filter(r => r.days_since_active != null && (more ? r.days_since_active > d : r.days_since_active >= d) && (!p.year || r.section === p.year)).sort((a,b) => b.days_since_active - a.days_since_active);
+    return `${l.length} students (${scope}) have had no GitHub activity for ${more ? "more than " + d : d + " or more"} days. Longest first:\n` + l.slice(0,30).map(r => `- ${r.name} (${r.roll_no}): ${r.days_since_active} days`).join("\n") + (l.length > 30 ? `\n... and ${l.length-30} more` : "");
+  }
+  if (/\b(top|best|highest|most|leaders?|leaderboard|toppers?)\b/.test(p.t)){
+    const k = metricOf(p), l = ranked(k, p.year), n = p.n || (/students|coders|solvers|performers|toppers|leaders|leaderboard|people/.test(p.t) ? 5 : 1);
+    return l.length ? `${p.platform ? PNAME[p.platform] : "Overall"}, ${scope}, by ${UNIT[k]}:\n` + l.slice(0,n).map((r,i) => `${i+1}. ${r.name} (${r.roll_no}, ${r.section}): ${r[k]}`).join("\n") : "No data for that yet.";
+  }
+  return null;
+}
+function drawCard(r, key, title){
+  const c = document.createElement("canvas"), W = c.width = 1000, H = c.height = 560, x = c.getContext("2d"), F = "'Segoe UI',system-ui,Arial,sans-serif";
+  const txt = (s, X, Y, size, col, w = 400, max = W-2*60, align = "left") => { x.fillStyle = col; x.textAlign = align; do { x.font = `${w} ${size}px ${F}`; } while (x.measureText(s).width > max && --size > 12); x.fillText(s, X, Y); };
+  x.fillStyle = "#0b3d91"; x.fillRect(0,0,W,H); x.fillStyle = "#fff"; x.fillRect(0,330,W,H-330); x.fillStyle = "#f47a2f"; x.fillRect(0,324,W,6);
+  txt(title, 60, 84, 30, "#ffd9c2", 600); txt(r.name, 60, 158, 54, "#fff", 700); txt(`${r.roll_no}  ·  ${r.section}${r.dept ? "  ·  " + r.dept : ""}`, 60, 202, 26, "#d5e2fb");
+  const big = String(r[key]); txt(big, 60, 292, 72, "#fff", 700); const bw = x.measureText(big).width; txt(UNIT[key], 60 + bw + 16, 292, 28, "#d5e2fb");
+  const cells = [["LeetCode", r.lc_solved, "solved"],["CodeChef", r.cc_rating, "rating"],["Codeforces", r.cf_rating || null, "rating"],["HackerRank", r.hr_stars, "stars"],["GitHub", r.gh_year, "contributions"]];
+  cells.forEach(([n,v,u],i) => { const X = 60 + i*178; txt(n, X, 384, 22, "#5a6472", 600, 165); txt(v == null ? "-" : String(v), X, 434, 42, "#0b3d91", 700, 165); if (v != null) txt(u, X, 464, 20, "#5a6472", 400, 165); });
+  txt("Coding score " + r.score + " / 100", 60, 522, 22, "#191919", 600); txt("GitSphere · Data of " + new Date(S.dept?.generated || Date.now()).toLocaleDateString("en-IN"), W-60, 522, 20, "#5a6472", 400, 420, "right");
+  return c; }
+function showCard(o, el){
+  const c = drawCard(o.card, o.key, o.title), b = document.createElement("button"); c.setAttribute("role","img");
+  c.setAttribute("aria-label", `${o.title}: ${o.card.name}, ${o.card.roll_no}, ${o.card[o.key]} ${UNIT[o.key]}`); c.style.cssText = "display:block;width:100%;max-width:560px;border-radius:10px;margin-bottom:8px";
+  b.type = "button"; b.className = "sec"; b.textContent = "Download card (PNG)";
+  b.onclick = () => { const a = document.createElement("a"); a.href = c.toDataURL("image/png"); a.download = `${o.card.roll_no}-card.png`; a.click(); };
+  el.textContent = ""; el.append(c); if (o.note){ const n = document.createElement("div"); n.textContent = o.note; n.style.marginBottom = "8px"; el.append(n); } el.append(b);
+  return `Showed a flash card (${o.title}) for ${o.card.name}, ${o.card.roll_no}: ${o.card[o.key]} ${UNIT[o.key]}.`; }
 function offline(q){ const l = q.toLowerCase();
+  if (isDept() && /appreciat|congrat/.test(l)){ const p = parseQ(q), k = metricOf(p), r = ranked(k, p.year)[0];
+    if (r) return `Dear ${r.name},\n\nCongratulations! You lead ${p.year || "the department"}${p.platform ? " on " + PNAME[p.platform] : ""} with ${k === "score" ? "a coding score of " + r[k] + "/100" : r[k] + " " + UNIT[k]}. Your steady effort sets a fine example for your classmates. Keep it up!`; }
   if (/top|best|lead/.test(l) && !/leetcode|codechef|codeforces|hackerrank|github/.test(l)) return TOOLS.top_students.f({n:5}).map(r => `${r.rank}. ${r.name} - score ${r.score}` + (r.year ? ` (${r.year})` : `, ${r.commits} commits`)).join("\n");
   if (/inactive|idle|not active/.test(l)) return TOOLS.inactive_students.f({min_days_idle:7}).map(r => `- ${r.name} (@${r.username}): ${r.category === "Not Found" ? "username not found" : "last active " + (r.last_active || "never")}`).join("\n") || "Nobody is inactive.";
   if (isDept() && /leetcode|codechef|codeforces|hackerrank|github/.test(l)){ const p = l.match(/leetcode|codechef|codeforces|hackerrank|github/)[0];
@@ -671,16 +763,28 @@ function offline(q){ const l = q.toLowerCase();
   if (isDept() && /summary|class|overall|year/.test(l)){ const s = S.stats; return `${s.students} students, average coding score ${s.avg_score}. ` + Object.entries(s.by_year).map(([y,v]) => `${y}: ${v.students} students, avg ${v.avg_score}, ${v.star_performers} Star Performers`).join("; "); }
   if (/summary|class|overall/.test(l)){ const s = S.stats; return `${s.active}/${s.found} active, ${s.total_commits} commits, ${s.total_prs} PRs, average score ${s.avg_score}.`; }
   const r = find(q.replace(/about|show|details|of/gi, "").trim()); if (r) return Object.entries(brief(r)).map(([k,v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v ?? "-"}`).join("\n");
-  return "Offline mode. Try: top students, inactive, class summary, or a student name. Add a Gemini key in Settings for the full AI agent."; }
-const CHIPS_DEPT = ["Top 5 LeetCode solvers in 3rd Year","Who has the highest CodeChef rating?","Compare the three years","Which 4th Year students have no Codeforces profile?","Write an appreciation message for the top student"];
+  return S.key ? null : "Offline mode. Try: top students, inactive, class summary, or a student name. Add a Gemini key in Settings for the full AI agent."; }
+function failNote(e){ const next = Math.min(...[S.model, ...BACKUP_MODELS].map(m => blocked[m] || 0));
+  return /quota|high demand|overloaded/i.test(e.message) ? "Gemini's free quota is used up or it is busy" + (next > Date.now() ? `; it should work again after ${new Date(next).toLocaleString("en-IN", {day:"numeric", month:"short", hour:"numeric", minute:"2-digit"})}` : "; please try again in a minute") : "Gemini error: " + e.message; }
+const CHIPS_DEPT = ["Top 5 LeetCode solvers in 3rd Year","Who has the highest CodeChef rating?","Compare the three years","Which 4th Year students have no Codeforces profile?","Create a flash card for the 3rd Year HackerRank topper","Write an appreciation message for the top student"];
 const CHIPS = ["Who are the top 3 students?","Who has been inactive for more than 10 days?","Write an appreciation message for the best student","Who works in Python?","Give me a class summary"];
 $("chips").innerHTML = CHIPS.map(c => `<button class="sec" type="button">${esc(c)}</button>`).join("");
 $("chips").onclick = e => { if (e.target.tagName === "BUTTON"){ $("askI").value = e.target.textContent; $("askF").requestSubmit(); } };
 $("askF").onsubmit = async e => { e.preventDefault(); const q = $("askI").value.trim(); if (!q) return;
   if (!S.rows.length){ bubble("bot bub", "Run the agent first so I have data."); return; }
   $("askI").value = ""; bubble("me bub", q); const t = pending = bubble("bot bub", "Thinking...");
-  try { t.textContent = S.key ? (await agentAsk(q) || "(no answer)") : offline(q); } catch(err){ t.textContent = "Error: " + err.message; history = []; }
+  try {
+    const a = quick(q);
+    if (a && a.card) remember(q, showCard(a, t));
+    else if (a){ t.textContent = a; remember(q, a); }
+    else if (!S.key) t.textContent = offline(q);
+    else { t.textContent = await agentAsk(q) || "(no answer)"; chatLabel(); }
+  } catch(err){ chatLabel(); const o = offline(q); t.textContent = o ? o + "\n\n(Answered from the loaded data. " + failNote(err) + ".)"
+    : failNote(err) + ".\n\nThese still work without it: top 5 in any year or platform, compare the three years, missing profiles, inactive students, a student's name, flash cards."; }
   pending = null; $("msgs").scrollTop = 1e9; };
+
+function chatLabel(){ const free = modelList(), m = free.includes(usedModel) ? usedModel : free[0];
+  $("chatMode").textContent = S.key ? (m ? "Agent: " + m + " with tools" : "Instant answers only (Gemini quota used)") : "Offline mode (add Gemini key for AI agent)"; }
 
 /* ---------- settings ---------- */
 function cleanKey(v){ v = String(v || "").trim(); const m = v.match(/AIza[0-9A-Za-z_\-]{30,}|AQ\.[0-9A-Za-z_.\-]{20,}/); return m ? m[0] : v.replace(/\s+/g, ""); }
@@ -690,7 +794,8 @@ $("bSet").onclick = openSet;
 $("dSet").onclose = () => { if ($("dSet").returnValue !== "ok") return;
   S.token = $("sTok").value.trim(); S.key = cleanKey($("sKey").value); S.model = $("sModel").value.trim() || "gemini-3.5-flash"; S.days = +$("sDays").value;
   ["token","key","model","days"].forEach(k => store.set(k, S[k])); history = [];
-  if (S.rows.length) $("chatMode").textContent = S.key ? "Agent: " + S.model + " with tools" : "Offline mode (add Gemini key for AI agent)"; };
+  usedModel = ""; blocked = {}; store.set("blocked", blocked);
+  if (S.rows.length) chatLabel(); };
 
 /* restore last run */
 const last = store.get("last", null);
